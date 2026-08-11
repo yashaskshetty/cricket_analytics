@@ -1,335 +1,245 @@
-import streamlit as st
-import pandas as pd
+"""
+====================================================
+CPIS — Venue Analytics
+====================================================
+Presentation only: every statistic on this page is computed by
+src/analytics/venue_analytics.py and src/analytics/player_analytics.py
+(see TASK.md: "Business logic must never be inside Streamlit pages.").
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
 import plotly.express as px
 import plotly.graph_objects as go
-import textwrap
+import streamlit as st
 
 from utils.data_loader import load_data
+from src.analytics import venue_analytics as va
+from src.analytics import player_analytics as pa
 from src.visualizations.theme import (
-    PRIMARY, SECONDARY, ACCENT, SUCCESS, WARNING, DANGER,
-    TEXT_PRIMARY, TEXT_SECONDARY, TEXT_MUTED, BORDER,
-    CARD, SURFACE, PALETTE, BACKGROUND, SHADOW, FONT_FAMILY,
-    inject_css, apply_chart_theme
+    inject_css, apply_chart_theme, PRIMARY, SECONDARY, ACCENT, TEXT_MUTED,
+    BORDER, PALETTE,
 )
 from src.visualizations.cards import hero_banner, metric_card, insight_card
+from src.visualizations.layouts import section_header, spacer, empty_state, page_footer
+from src.visualizations.tables import format_number, format_percent, render_table
 
-st.set_page_config(page_title="Venue Analytics - CPIS", page_icon="🏟️", layout="wide")
+st.set_page_config(page_title="CPIS | Venue Analytics", page_icon="🏟️",
+                    layout="wide", initial_sidebar_state="expanded")
 st.markdown(inject_css(), unsafe_allow_html=True)
 
-data = load_data()
-matches = data.get('matches', pd.DataFrame())
-deliveries = data.get('deliveries', pd.DataFrame())
-venues_df = data.get('venues', pd.DataFrame())
+datasets = load_data()
+matches_raw = datasets["matches"]
+deliveries_raw = datasets["deliveries"]
 
-if matches.empty or venues_df.empty:
-    st.warning("Insufficient data to load the Venue Analytics page.")
+if matches_raw.empty:
+    st.error("Venue data is unavailable. Check that the processed datasets exist.")
     st.stop()
 
-# Sidebar
 with st.sidebar:
-    st.markdown(textwrap.dedent(f"""
-        <div style="padding: 1rem 0; text-align: center; border-bottom: 1px solid {BORDER}; margin-bottom: 1rem;">
-            <h2 style="color: {PRIMARY}; margin: 0; font-weight: 700; letter-spacing: 1px;">CPIS</h2>
-            <p style="color: {TEXT_MUTED}; font-size: 0.8rem; margin: 0; text-transform: uppercase; letter-spacing: 0.5px;">Cricket Performance Intelligence</p>
+    st.markdown(
+        f"""
+        <div style="text-align:center; padding: 10px 0 20px 0; border-bottom: 1px solid {BORDER}; margin-bottom: 18px;">
+            <p style="font-size:20px; font-weight:800; color:#FFFFFF; margin:0;
+            background: linear-gradient(90deg, #FFFFFF 0%, {PRIMARY} 100%);
+            -webkit-background-clip: text; -webkit-text-fill-color: transparent;">
+            🏟️ Venue Analytics</p>
+            <p style="font-size:10px; color:{TEXT_MUTED}; margin:4px 0 0 0;
+            letter-spacing:0.1em; text-transform:uppercase; font-weight:600;">
+            Venue Intelligence Suite</p>
         </div>
-    """), unsafe_allow_html=True)
-    
-    st.subheader("Filters")
-    
-    venue_list = sorted(venues_df['venue'].dropna().unique().tolist())
-    if not venue_list:
-        venue_list = sorted(matches['venue'].dropna().unique().tolist())
-        
-    selected_venue = st.selectbox("Select Venue", venue_list)
-    
-    seasons = ["All Seasons"] + sorted(matches['season'].dropna().unique().tolist(), reverse=True)
-    selected_season = st.selectbox("Select Season", seasons)
+        """,
+        unsafe_allow_html=True,
+    )
 
-# Filtering logic
-matches_v = matches[matches['venue'] == selected_venue].copy()
+    venue_list = sorted(matches_raw["venue"].dropna().unique())
+    selected_venue = st.selectbox("Select Venue", venue_list, key="venue_select")
+
+    season_list = ["All Seasons"] + sorted(int(s) for s in matches_raw["season"].dropna().unique())
+    selected_season = st.selectbox("Select Season", season_list, key="venue_season")
+
+matches = matches_raw[matches_raw["venue"] == selected_venue].copy()
 if selected_season != "All Seasons":
-    matches_v = matches_v[matches_v['season'] == selected_season]
+    matches = matches[matches["season"] == int(selected_season)]
 
-v_stat = venues_df[venues_df['venue'] == selected_venue]
-if v_stat.empty:
-    st.warning(f"No aggregated stats available for {selected_venue}.")
-    v_stat = pd.DataFrame([{
-        'matches_played': len(matches_v),
-        'average_runs_per_innings': 0,
-        'highest_team_score': 0,
-        'lowest_team_score': 0,
-        'dot_ball_percentage': 0,
-        'boundary_percentage': 0
-    }])
-    
-v_stat_row = v_stat.iloc[0]
+deliveries = deliveries_raw[deliveries_raw["match_id"].isin(matches["match_id"])].copy()
 
-# Merge deliveries if venue/season not present
-if not deliveries.empty:
-    if 'venue' not in deliveries.columns or 'season' not in deliveries.columns:
-        deliveries_merged = deliveries.merge(matches[['match_id', 'venue', 'season']], on='match_id', how='left')
-    else:
-        deliveries_merged = deliveries.copy()
-        
-    del_v = deliveries_merged[deliveries_merged['venue'] == selected_venue]
-    if selected_season != "All Seasons":
-        del_v = del_v[del_v['season'] == selected_season]
-else:
-    del_v = pd.DataFrame()
+summary = va.venue_summary(matches, deliveries)
 
-# Hero Section
-hero_banner(
-    title=selected_venue,
-    subtitle="Venue Intelligence · Pitch Analytics",
-    tag="Venue Profile"
-)
+hero_banner(selected_venue, "Venue Intelligence · Pitch Analytics", "Venue Profile")
 
-# KPI Strip
-col1, col2, col3, col4, col5, col6 = st.columns(6)
+if summary["matches_played"] == 0:
+    st.warning(f"No matches found at **{selected_venue}** under the current filters.")
+    st.stop()
 
-with col1:
-    st.markdown(metric_card(
-        title="Matches Played",
-        value=f"{int(v_stat_row.get('matches_played', len(matches_v)))}",
-        icon="🏟️"
-    ), unsafe_allow_html=True)
-    
-with col2:
-    val = v_stat_row.get('average_runs_per_innings', 0)
-    st.markdown(metric_card(
-        title="Avg Score",
-        value=f"{val:.1f}" if pd.notna(val) else "N/A",
-        icon="📈"
-    ), unsafe_allow_html=True)
-    
-with col3:
-    val = v_stat_row.get('highest_team_score', 0)
-    st.markdown(metric_card(
-        title="Highest Score",
-        value=f"{int(val)}" if pd.notna(val) else "N/A",
-        icon="🔥"
-    ), unsafe_allow_html=True)
+k1, k2, k3, k4, k5, k6 = st.columns(6)
+with k1:
+    metric_card("Matches Played", format_number(summary["matches_played"]), icon="🏟️")
+with k2:
+    metric_card("Avg Score", format_number(summary["average_score"], 1), icon="📈")
+with k3:
+    metric_card("Highest Score", format_number(summary["highest_score"]), icon="🔥")
+with k4:
+    metric_card("Lowest Score", format_number(summary["lowest_score"]), icon="📉")
+with k5:
+    metric_card("Dot Ball %", format_percent(summary["dot_ball_pct"]), icon="🎯")
+with k6:
+    metric_card("Boundary %", format_percent(summary["boundary_pct"]), icon="⚔️")
 
-with col4:
-    val = v_stat_row.get('lowest_team_score', 0)
-    st.markdown(metric_card(
-        title="Lowest Score",
-        value=f"{int(val)}" if pd.notna(val) else "N/A",
-        icon="📉"
-    ), unsafe_allow_html=True)
+spacer()
 
-with col5:
-    val = v_stat_row.get('dot_ball_percentage', 0)
-    st.markdown(metric_card(
-        title="Dot Ball %",
-        value=f"{val:.1f}%" if pd.notna(val) else "N/A",
-        icon="🎯"
-    ), unsafe_allow_html=True)
+# ──────────────────────────────────────────────────────────────
+# Bat First vs Chase
+# ──────────────────────────────────────────────────────────────
 
-with col6:
-    val = v_stat_row.get('boundary_percentage', 0)
-    st.markdown(metric_card(
-        title="Boundary %",
-        value=f"{val:.1f}%" if pd.notna(val) else "N/A",
-        icon="⚔️"
-    ), unsafe_allow_html=True)
-    
-st.markdown("<br>", unsafe_allow_html=True)
-
-# Section 1: Bat First vs Chase Analysis
-st.markdown(f"<h3 style='color: {TEXT_PRIMARY};'>Bat First vs Chase Analysis</h3>", unsafe_allow_html=True)
-
-bat_first_wins = v_stat_row.get('bat_first_wins', 0)
-chase_wins = v_stat_row.get('chase_wins', 0)
-
-if (pd.isna(bat_first_wins) or bat_first_wins == 0) and (pd.isna(chase_wins) or chase_wins == 0):
-    # Calculate from matches_v using win_by_runs and win_by_wickets
-    if not matches_v.empty:
-        bat_first_wins = len(matches_v[matches_v['win_by_runs'] > 0])
-        chase_wins = len(matches_v[matches_v['win_by_wickets'] > 0])
-    else:
-        bat_first_wins = 0
-        chase_wins = 0
-
-total_wins = bat_first_wins + chase_wins
-bat_first_pct = (bat_first_wins / total_wins * 100) if total_wins > 0 else 0
-chase_pct = (chase_wins / total_wins * 100) if total_wins > 0 else 0
-
+section_header("Bat First vs Chase Analysis", "Toss Decision Outcomes", "🎲")
+total_decided = summary["bat_first_wins"] + summary["chase_wins"]
 col1, col2, col3 = st.columns([1, 1, 2])
-
 with col1:
-    st.markdown(metric_card(
-        title="Batting First Wins",
-        value=f"{int(bat_first_wins)}",
-        icon="🏏",
-        subtitle=f"{bat_first_pct:.1f}% Win Rate"
-    ), unsafe_allow_html=True)
-    
+    metric_card("Batting First Wins", format_number(summary["bat_first_wins"]), icon="🏏",
+                subtitle=f"{format_percent(summary['bat_first_win_pct'])} Win Rate")
 with col2:
-    st.markdown(metric_card(
-        title="Chasing Wins",
-        value=f"{int(chase_wins)}",
-        icon="🏃",
-        subtitle=f"{chase_pct:.1f}% Win Rate"
-    ), unsafe_allow_html=True)
-
+    metric_card("Chasing Wins", format_number(summary["chase_wins"]), icon="🏃",
+                subtitle=f"{format_percent(summary['chase_win_pct'])} Win Rate")
 with col3:
-    if total_wins > 0:
-        fig_toss = go.Figure(data=[go.Pie(
-            labels=['Batting First', 'Chasing'],
-            values=[bat_first_wins, chase_wins],
-            hole=0.6,
-            marker_colors=[PRIMARY, ACCENT],
-            textinfo='label+percent'
-        )])
-        fig_toss.update_layout(
-            margin=dict(t=20, b=20, l=20, r=20),
-            showlegend=False,
-            height=200
-        )
-        apply_chart_theme(fig_toss)
-        st.plotly_chart(fig_toss, use_container_width=True)
+    if total_decided == 0:
+        empty_state("Not enough decided-match data for a win split.")
     else:
-        st.info("Not enough match data for win splits.")
+        fig = go.Figure(data=[go.Pie(
+            labels=["Batting First", "Chasing"],
+            values=[summary["bat_first_wins"], summary["chase_wins"]],
+            hole=0.6, marker_colors=[PRIMARY, ACCENT], textinfo="label+percent",
+        )])
+        fig.update_layout(margin=dict(t=20, b=20, l=20, r=20), showlegend=False, height=220)
+        st.plotly_chart(apply_chart_theme(fig), use_container_width=True)
 
-st.markdown("<br>", unsafe_allow_html=True)
+spacer()
 
-# Section 2: Scoring Profile
-st.markdown(f"<h3 style='color: {TEXT_PRIMARY};'>Scoring Profile</h3>", unsafe_allow_html=True)
+# ──────────────────────────────────────────────────────────────
+# Scoring Profile
+# ──────────────────────────────────────────────────────────────
+
+section_header("Scoring Profile", "Innings-Total Distribution", "📊")
 col1, col2 = st.columns(2)
-
 with col1:
-    avg_score = v_stat_row.get('average_runs_per_innings', 0)
-    st.markdown(insight_card(
-        title="Average Score Context",
-        body=f"The average first innings score at {selected_venue} is **{avg_score:.1f}** runs. Assess pitch condition reports before matching this par score.",
-        icon="📊",
-        variant="info"
-    ), unsafe_allow_html=True)
-    
-    # Show trend if available
-    if not del_v.empty and 'match_id' in del_v.columns and 'total_runs' in del_v.columns:
-        innings_totals = del_v.groupby(['match_id', 'inning'])['total_runs'].sum().reset_index()
-        fig_dist = px.histogram(innings_totals, x="total_runs", nbins=15, 
-                               title="Distribution of Innings Totals",
-                               color_discrete_sequence=[PRIMARY])
-        apply_chart_theme(fig_dist)
-        st.plotly_chart(fig_dist, use_container_width=True)
+    if summary["average_score"] is None:
+        insight_card("Average Score Context", "No scoring data available for this selection.", icon="📊")
+    else:
+        insight_card(
+            "Average Score Context",
+            f"The average innings score at <b>{selected_venue}</b> is "
+            f"<b>{format_number(summary['average_score'], 1)}</b> runs.",
+            icon="📊", variant="info",
+        )
+    innings_totals = va.venue_innings_totals(deliveries)
+    if innings_totals.empty:
+        empty_state("No innings-total data available.")
+    else:
+        fig = px.histogram(
+            innings_totals, x="total_runs", nbins=15, title="Distribution of Innings Totals",
+            color_discrete_sequence=[PRIMARY], labels={"total_runs": "Innings Total"},
+        )
+        st.plotly_chart(apply_chart_theme(fig), use_container_width=True)
 
 with col2:
-    fours = v_stat_row.get('total_fours', 0)
-    sixes = v_stat_row.get('total_sixes', 0)
-    
-    if fours > 0 or sixes > 0:
-        fig_bound = go.Figure(data=[go.Pie(
-            labels=['Fours', 'Sixes'],
-            values=[fours, sixes],
-            hole=0.4,
-            marker_colors=[ACCENT, SECONDARY],
-            textinfo='label+percent'
+    fours = int((deliveries["is_four"] == 1).sum()) if "is_four" in deliveries.columns else 0
+    sixes = int((deliveries["is_six"] == 1).sum()) if "is_six" in deliveries.columns else 0
+    if fours == 0 and sixes == 0:
+        empty_state("Boundary data not available.")
+    else:
+        fig = go.Figure(data=[go.Pie(
+            labels=["Fours", "Sixes"], values=[fours, sixes], hole=0.4,
+            marker_colors=[ACCENT, SECONDARY], textinfo="label+percent",
         )])
-        fig_bound.update_layout(
-            title="Boundary Distribution",
-            margin=dict(t=40, b=20, l=20, r=20)
-        )
-        apply_chart_theme(fig_bound)
-        st.plotly_chart(fig_bound, use_container_width=True)
-    else:
-        st.info("Boundary data not available.")
+        fig.update_layout(title="Boundary Distribution", margin=dict(t=40, b=20, l=20, r=20))
+        st.plotly_chart(apply_chart_theme(fig), use_container_width=True)
 
-st.markdown("<br>", unsafe_allow_html=True)
+spacer()
 
-# Section 3: Seasonal Distribution
-st.markdown(f"<h3 style='color: {TEXT_PRIMARY};'>Seasonal Distribution</h3>", unsafe_allow_html=True)
-if not matches_v.empty:
-    season_counts = matches_v['season'].value_counts().reset_index()
-    season_counts.columns = ['Season', 'Matches']
-    season_counts = season_counts.sort_values('Season')
-    
-    fig_season = px.bar(season_counts, x="Season", y="Matches", 
-                        title="Matches Played per Season",
-                        color_discrete_sequence=[PRIMARY])
-    apply_chart_theme(fig_season)
-    st.plotly_chart(fig_season, use_container_width=True)
+# ──────────────────────────────────────────────────────────────
+# Seasonal Distribution
+# ──────────────────────────────────────────────────────────────
+
+section_header("Seasonal Distribution", "Matches Played per Season", "📅")
+season_dist = va.venue_season_distribution(matches)
+if season_dist.empty:
+    empty_state("No season data available.")
 else:
-    st.info("No matches found.")
+    fig = px.bar(
+        season_dist, x="season", y="matches", title="Matches Played per Season",
+        color_discrete_sequence=[PRIMARY], labels={"season": "Season", "matches": "Matches"},
+    )
+    fig.update_layout(xaxis=dict(type="category"))
+    st.plotly_chart(apply_chart_theme(fig), use_container_width=True)
 
-st.markdown("<br>", unsafe_allow_html=True)
+spacer()
 
-# Section 4 & 5: Top Performers at Venue
+# ──────────────────────────────────────────────────────────────
+# Top Performers at Venue
+# ──────────────────────────────────────────────────────────────
+
+section_header("Top Performers at Venue", "Leading Run Scorers and Wicket Takers", "🌟")
 col1, col2 = st.columns(2)
-
 with col1:
-    st.markdown(f"<h3 style='color: {TEXT_PRIMARY};'>Top Scorers</h3>", unsafe_allow_html=True)
-    if not del_v.empty and 'batter' in del_v.columns and 'batter_runs' in del_v.columns:
-        top_batters = del_v.groupby('batter')['batter_runs'].sum().reset_index()
-        top_batters = top_batters.sort_values('batter_runs', ascending=False).head(10)
-        
-        fig_batters = px.bar(top_batters, x='batter_runs', y='batter', orientation='h',
-                            color_discrete_sequence=[SECONDARY])
-        fig_batters.update_layout(yaxis={'categoryorder': 'total ascending'}, margin=dict(l=0, r=0, t=30, b=0))
-        apply_chart_theme(fig_batters)
-        st.plotly_chart(fig_batters, use_container_width=True)
+    st.markdown("**Top Scorers**")
+    top_batters = pa.batting_leaderboard(deliveries, min_balls=0).nlargest(10, "runs")
+    if top_batters.empty:
+        empty_state("No batter data available.")
     else:
-        st.info("No batter data available.")
+        fig = px.bar(
+            top_batters.sort_values("runs"), x="runs", y="player", orientation="h",
+            color_discrete_sequence=[SECONDARY], labels={"player": "", "runs": "Runs"},
+        )
+        fig.update_layout(margin=dict(l=0, r=0, t=10, b=0))
+        st.plotly_chart(apply_chart_theme(fig), use_container_width=True)
 
 with col2:
-    st.markdown(f"<h3 style='color: {TEXT_PRIMARY};'>Top Wicket Takers</h3>", unsafe_allow_html=True)
-    if not del_v.empty and 'bowler' in del_v.columns and 'is_wicket' in del_v.columns:
-        valid_dismissals = ~del_v['dismissal_kind'].isin(['run out', 'retired hurt', 'obstructing the field'])
-        wickets_df = del_v[ (del_v['is_wicket'] == 1) & valid_dismissals ]
-        
-        top_bowlers = wickets_df.groupby('bowler')['is_wicket'].sum().reset_index()
-        top_bowlers.rename(columns={'is_wicket': 'wickets'}, inplace=True)
-        top_bowlers = top_bowlers.sort_values('wickets', ascending=False).head(10)
-        
-        fig_bowlers = px.bar(top_bowlers, x='wickets', y='bowler', orientation='h',
-                            color_discrete_sequence=[ACCENT])
-        fig_bowlers.update_layout(yaxis={'categoryorder': 'total ascending'}, margin=dict(l=0, r=0, t=30, b=0))
-        apply_chart_theme(fig_bowlers)
-        st.plotly_chart(fig_bowlers, use_container_width=True)
+    st.markdown("**Top Wicket Takers**")
+    top_bowlers = pa.bowling_leaderboard(deliveries, min_balls=0).nlargest(10, "wickets")
+    if top_bowlers.empty:
+        empty_state("No bowler data available.")
     else:
-        st.info("No bowler data available.")
+        fig = px.bar(
+            top_bowlers.sort_values("wickets"), x="wickets", y="player", orientation="h",
+            color_discrete_sequence=[ACCENT], labels={"player": "", "wickets": "Wickets"},
+        )
+        fig.update_layout(margin=dict(l=0, r=0, t=10, b=0))
+        st.plotly_chart(apply_chart_theme(fig), use_container_width=True)
 
-st.markdown("<br>", unsafe_allow_html=True)
+spacer()
 
-# Section 6: Economy at Venue by Phase
-st.markdown(f"<h3 style='color: {TEXT_PRIMARY};'>Economy at Venue by Phase</h3>", unsafe_allow_html=True)
-if not del_v.empty and 'phase' in del_v.columns and 'total_runs' in del_v.columns and 'is_legal_delivery' in del_v.columns:
-    phase_stats = del_v.groupby('phase').agg(
-        runs=('total_runs', 'sum'),
-        legal_balls=('is_legal_delivery', 'sum')
-    ).reset_index()
-    
-    phase_stats = phase_stats[phase_stats['legal_balls'] > 0]
-    phase_stats['economy'] = (phase_stats['runs'] * 6) / phase_stats['legal_balls']
-    
-    # Sort phases logically if possible
-    phase_order = ['Powerplay', 'Middle Overs', 'Death Overs']
-    phase_stats['phase'] = pd.Categorical(phase_stats['phase'], categories=phase_order, ordered=True)
-    phase_stats = phase_stats.sort_values('phase')
-    
-    fig_phase = px.bar(phase_stats, x='phase', y='economy', text=phase_stats['economy'].apply(lambda x: f"{x:.1f}"),
-                      color='phase', color_discrete_sequence=PALETTE)
-    fig_phase.update_traces(textposition='outside')
-    fig_phase.update_layout(showlegend=False)
-    apply_chart_theme(fig_phase)
-    st.plotly_chart(fig_phase, use_container_width=True)
+# ──────────────────────────────────────────────────────────────
+# Economy by Phase
+# ──────────────────────────────────────────────────────────────
+
+section_header("Economy at Venue by Phase", "Run Rate Across Match Phases", "⚡")
+phase_econ = va.venue_phase_economy(deliveries)
+if phase_econ.empty:
+    empty_state("Phase data not available.")
 else:
-    st.info("Phase data not available.")
+    fig = px.bar(
+        phase_econ, x="phase", y="economy", text=phase_econ["economy"].apply(lambda x: f"{x:.1f}" if x is not None else ""),
+        color="phase", color_discrete_sequence=PALETTE, labels={"phase": "", "economy": "Economy"},
+    )
+    fig.update_traces(textposition="outside")
+    fig.update_layout(showlegend=False)
+    st.plotly_chart(apply_chart_theme(fig), use_container_width=True)
 
-st.markdown("<br>", unsafe_allow_html=True)
+spacer()
 
-# Match History table
-st.markdown(f"<h3 style='color: {TEXT_PRIMARY};'>Recent Matches History</h3>", unsafe_allow_html=True)
-if not matches_v.empty:
-    history_cols = ['date', 'team1', 'team2', 'toss_decision', 'winner', 'result_margin', 'player_of_match']
-    available_cols = [c for c in history_cols if c in matches_v.columns]
-    
-    if 'date' in available_cols:
-        matches_v = matches_v.sort_values('date', ascending=False)
-        
-    recent_matches = matches_v[available_cols].head(20)
-    st.dataframe(recent_matches, use_container_width=True, hide_index=True)
-else:
-    st.info("No match history available.")
+# ──────────────────────────────────────────────────────────────
+# Match History
+# ──────────────────────────────────────────────────────────────
+
+section_header("Recent Match History", "Most Recent 20 Matches", "📋")
+match_log = va.venue_match_log(matches, limit=20)
+render_table(match_log, filename=f"{selected_venue.replace(' ', '_')}_match_log.csv", key="venue_log_download")
+
+page_footer("CPIS &nbsp;·&nbsp; Venue Intelligence Suite &nbsp;·&nbsp; Powered by Cricsheet Engine")

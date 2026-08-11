@@ -1,351 +1,228 @@
-import textwrap
-import streamlit as st
+"""
+====================================================
+CPIS — Team Analytics
+====================================================
+Presentation only: every statistic on this page is computed by
+src/analytics/team_analytics.py (see TASK.md: "Business logic must
+never be inside Streamlit pages.").
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
 import pandas as pd
-import numpy as np
 import plotly.express as px
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
+import streamlit as st
 
 from utils.data_loader import load_data
+from src.analytics import team_analytics as ta
 from src.visualizations.theme import (
-    PRIMARY, SECONDARY, ACCENT, SUCCESS, WARNING, DANGER,
-    TEXT_PRIMARY, TEXT_SECONDARY, TEXT_MUTED, BORDER, CARD, SURFACE,
-    PALETTE, BACKGROUND, SHADOW, FONT_FAMILY, apply_chart_theme
+    inject_css, apply_chart_theme, PRIMARY, SECONDARY, ACCENT, SUCCESS,
+    WARNING, TEXT_MUTED, BORDER,
 )
 from src.visualizations.cards import hero_banner, metric_card, insight_card
+from src.visualizations.layouts import section_header, spacer, empty_state, page_footer
+from src.visualizations.tables import format_number, format_percent, render_table
 
-def inject_css():
-    return f"""
-    <style>
-    /* Theme specific CSS */
-    .stApp {{
-        background-color: {BACKGROUND};
-        font-family: {FONT_FAMILY};
-    }}
-    </style>
-    """
-
-# Page Configuration
-st.set_page_config(page_title="Team Analytics - CPIS", layout="wide", initial_sidebar_state="expanded")
+st.set_page_config(page_title="CPIS | Team Analytics", page_icon="🏆",
+                    layout="wide", initial_sidebar_state="expanded")
 st.markdown(inject_css(), unsafe_allow_html=True)
 
-# Load Data
-data = load_data()
-matches_df = data.get("matches", pd.DataFrame())
-deliveries_df = data.get("deliveries", pd.DataFrame())
-team_stats_df = data.get("team_stats", pd.DataFrame())
+datasets = load_data()
+matches_raw = datasets["matches"]
+deliveries_raw = datasets["deliveries"]
 
-if matches_df.empty:
-    st.error("No match data available.")
+if matches_raw.empty:
+    st.error("Team data is unavailable. Check that the processed datasets exist.")
     st.stop()
 
-if team_stats_df.empty:
-    st.warning("Team stats data not available.")
-
-# Sidebar setup
 with st.sidebar:
-    st.markdown(textwrap.dedent(f"""
-        <div style="text-align: center; padding: 1rem 0;">
-            <h1 style="color: {PRIMARY}; margin: 0; font-size: 24px; font-weight: 800; letter-spacing: -1px;">
-                CPIS<span style="color: {ACCENT};">.</span>
-            </h1>
-            <p style="color: {TEXT_MUTED}; font-size: 12px; font-weight: 500; margin: 0;">
-                CRICKET PERFORMANCE INTELLIGENCE SYSTEM
-            </p>
+    st.markdown(
+        f"""
+        <div style="text-align:center; padding: 10px 0 20px 0; border-bottom: 1px solid {BORDER}; margin-bottom: 18px;">
+            <p style="font-size:20px; font-weight:800; color:#FFFFFF; margin:0;
+            background: linear-gradient(90deg, #FFFFFF 0%, {PRIMARY} 100%);
+            -webkit-background-clip: text; -webkit-text-fill-color: transparent;">
+            🏆 Team Analytics</p>
+            <p style="font-size:10px; color:{TEXT_MUTED}; margin:4px 0 0 0;
+            letter-spacing:0.1em; text-transform:uppercase; font-weight:600;">
+            Team Intelligence Suite</p>
         </div>
-        <hr style="border-color: {BORDER}; margin: 1rem 0;">
-    """), unsafe_allow_html=True)
-    
-    # Team Selection
-    teams = sorted(matches_df['team1'].dropna().unique().tolist() + matches_df['team2'].dropna().unique().tolist())
-    teams = sorted(list(set(teams)))
-    if not team_stats_df.empty and 'team' in team_stats_df.columns:
-        teams = sorted(team_stats_df['team'].dropna().unique())
-        
-    selected_team = st.selectbox("Select Team", teams)
-    
-    # Season Selection
-    seasons = ["All Seasons"] + sorted([str(s) for s in matches_df['season'].dropna().unique()], reverse=True)
-    selected_season = st.selectbox("Select Season", seasons)
+        """,
+        unsafe_allow_html=True,
+    )
 
-# Filtering Matches
-filtered_matches = matches_df[
-    (matches_df['team1'] == selected_team) | (matches_df['team2'] == selected_team)
-].copy()
+    teams_list = sorted(set(matches_raw["team1"].dropna()) | set(matches_raw["team2"].dropna()))
+    selected_team = st.selectbox("Select Team", teams_list, key="team_select")
 
+    season_list = ["All Seasons"] + sorted(int(s) for s in matches_raw["season"].dropna().unique())
+    selected_season = st.selectbox("Select Season", season_list, key="team_season")
+
+matches = matches_raw.copy()
+deliveries = deliveries_raw.copy()
 if selected_season != "All Seasons":
-    filtered_matches = filtered_matches[filtered_matches['season'].astype(str) == selected_season]
+    matches = matches[matches["season"] == int(selected_season)]
+    deliveries = deliveries[deliveries["match_id"].isin(matches["match_id"])]
 
-# Helper to get opponent
-def get_opponent(row):
-    return row['team2'] if row['team1'] == selected_team else row['team1']
+record = ta.team_record(matches, selected_team)
 
-if not filtered_matches.empty:
-    filtered_matches['opponent'] = filtered_matches.apply(get_opponent, axis=1)
+hero_banner(selected_team, "Team Intelligence · Win/Loss Analysis", "Team Profile")
 
-# Filtering Deliveries
-filtered_deliveries = pd.DataFrame()
-if not deliveries_df.empty:
-    match_cols = ['match_id', 'season', 'team1', 'team2']
-    # Merge matches with deliveries to get match context (season, team1, team2)
-    del_merged = deliveries_df.merge(matches_df[match_cols], on='match_id', how='left')
-    
-    def get_bowling_team(row):
-        if row['batting_team'] == row['team1']:
-            return row['team2']
-        return row['team1']
-        
-    del_merged['bowling_team'] = del_merged.apply(get_bowling_team, axis=1)
-    
-    # Filter by selected team globally for deliveries
-    team_del = del_merged[
-        (del_merged['batting_team'] == selected_team) | (del_merged['bowling_team'] == selected_team)
-    ].copy()
-    
-    if selected_season != "All Seasons":
-        team_del = team_del[team_del['season'].astype(str) == selected_season]
-        
-    filtered_deliveries = team_del
+k1, k2, k3, k4, k5, k6 = st.columns(6)
+with k1:
+    metric_card("Matches Played", format_number(record["matches"]), icon="🏏")
+with k2:
+    metric_card("Wins", format_number(record["wins"]), icon="🏆")
+with k3:
+    metric_card("Losses", format_number(record["losses"]), icon="📉")
+with k4:
+    metric_card("Win %", format_percent(record["win_pct"]), icon="⚡")
+with k5:
+    metric_card("No Results", format_number(record["no_results"]), icon="➖")
+with k6:
+    metric_card("Seasons Played", format_number(record["seasons_played"]), icon="📅")
 
-# Hero Banner
-st.markdown(hero_banner(
-    title=selected_team,
-    subtitle="Team Intelligence · Win/Loss Analysis · IPL 2008–2026",
-    tag="Team Profile"
-), unsafe_allow_html=True)
+spacer()
 
-# KPI Strip Logic
-matches_played = len(filtered_matches)
-wins = 0
-losses = 0
-no_results = 0
-win_pct = 0.0
-titles_seasons_played = 0
-
-if matches_played > 0:
-    wins = len(filtered_matches[filtered_matches['winner'] == selected_team])
-    no_results = len(filtered_matches[filtered_matches['result'] == 'no result'])
-    losses = matches_played - wins - no_results
-    win_pct = (wins / (matches_played - no_results) * 100) if (matches_played - no_results) > 0 else 0.0
-    titles_seasons_played = filtered_matches['season'].nunique()
-
-c1, c2, c3, c4, c5, c6 = st.columns(6)
-with c1: st.markdown(metric_card("Matches Played", f"{matches_played}", "🏏", ""), unsafe_allow_html=True)
-with c2: st.markdown(metric_card("Wins", f"{wins}", "🏆", ""), unsafe_allow_html=True)
-with c3: st.markdown(metric_card("Losses", f"{losses}", "📉", ""), unsafe_allow_html=True)
-with c4: st.markdown(metric_card("Win %", f"{win_pct:.1f}%", "⚡", ""), unsafe_allow_html=True)
-with c5: st.markdown(metric_card("No Results", f"{no_results}", "➖", ""), unsafe_allow_html=True)
-with c6: st.markdown(metric_card("Seasons Played", f"{titles_seasons_played}", "📅", ""), unsafe_allow_html=True)
-
-st.markdown("<br>", unsafe_allow_html=True)
-
-if filtered_matches.empty:
-    st.info("No match records found for the selected criteria.")
+if record["matches"] == 0:
+    st.warning(f"No matches found for **{selected_team}** under the current filters.")
     st.stop()
 
-# Section 1: Season Performance — Wins Per Season
-st.markdown("### Season Performance — Wins Per Season")
-season_wins = filtered_matches[filtered_matches['winner'] == selected_team].groupby('season').size().reset_index(name='wins')
-if not season_wins.empty:
-    season_wins['season'] = season_wins['season'].astype(str)
-    fig1 = px.bar(
-        season_wins, x='season', y='wins', 
-        title=f"{selected_team} — Wins Per Season",
-        color='wins', color_continuous_scale=px.colors.sequential.Blues
-    )
-    apply_chart_theme(fig1)
-    st.plotly_chart(fig1, use_container_width=True)
+# ──────────────────────────────────────────────────────────────
+# Season Performance
+# ──────────────────────────────────────────────────────────────
+
+section_header("Season Performance", "Wins and Win % per Season", "📅")
+season_record = ta.team_season_record(matches, selected_team)
+if season_record.empty:
+    empty_state("No season-by-season data available.")
 else:
-    st.info("No win data available for this selection.")
-
-st.markdown("<hr style='opacity: 0.2;'>", unsafe_allow_html=True)
-
-# Section 2: Win % Trend & Toss Impact
-c1, c2 = st.columns(2)
-with c1:
-    st.markdown("### Win % Trend by Season")
-    season_stats = filtered_matches.groupby('season').agg(
-        matches=('match_id', 'count'),
-        wins=('winner', lambda x: (x == selected_team).sum()),
-        no_res=('result', lambda x: (x == 'no result').sum())
-    ).reset_index()
-    
-    if not season_stats.empty:
-        season_stats['valid_matches'] = season_stats['matches'] - season_stats['no_res']
-        season_stats['win_pct'] = np.where(
-            season_stats['valid_matches'] > 0, 
-            (season_stats['wins'] / season_stats['valid_matches']) * 100, 
-            0
+    col1, col2 = st.columns(2)
+    with col1:
+        fig = px.bar(
+            season_record, x="season", y="wins", title="Wins Per Season",
+            color="wins", color_continuous_scale=px.colors.sequential.Blues,
+            labels={"season": "Season", "wins": "Wins"},
         )
-        season_stats['season'] = season_stats['season'].astype(str)
-        fig2 = px.line(season_stats, x='season', y='win_pct', markers=True)
-        fig2.update_traces(line_color=PRIMARY)
-        apply_chart_theme(fig2)
-        st.plotly_chart(fig2, use_container_width=True)
+        fig.update_layout(xaxis=dict(type="category"), coloraxis_showscale=False)
+        st.plotly_chart(apply_chart_theme(fig), use_container_width=True)
+    with col2:
+        fig = px.line(
+            season_record.dropna(subset=["win_pct"]), x="season", y="win_pct", markers=True,
+            title="Win % Trend by Season", labels={"season": "Season", "win_pct": "Win %"},
+        )
+        fig.update_traces(line_color=PRIMARY)
+        fig.update_layout(xaxis=dict(type="category"))
+        st.plotly_chart(apply_chart_theme(fig), use_container_width=True)
 
-with c2:
-    st.markdown("### Toss Impact on Match Outcome")
-    toss_won = filtered_matches[filtered_matches['toss_winner'] == selected_team]
-    toss_lost = filtered_matches[filtered_matches['toss_winner'] != selected_team]
-    
-    toss_won_wins = (toss_won['winner'] == selected_team).sum()
-    toss_lost_wins = (toss_lost['winner'] == selected_team).sum()
-    
-    toss_data = pd.DataFrame({
-        'Scenario': ['Won Toss', 'Lost Toss'],
-        'Total Matches': [len(toss_won), len(toss_lost)],
-        'Wins': [toss_won_wins, toss_lost_wins]
+spacer()
+
+# ──────────────────────────────────────────────────────────────
+# Toss Impact
+# ──────────────────────────────────────────────────────────────
+
+section_header("Toss Impact", "Match Outcomes When Winning vs Losing the Toss", "🎲")
+toss = ta.team_toss_impact(matches, selected_team)
+if toss["toss_won_matches"] + toss["toss_lost_matches"] == 0:
+    empty_state("No toss data available.")
+else:
+    toss_df = pd.DataFrame({
+        "Scenario": ["Won Toss", "Lost Toss"],
+        "Total Matches": [toss["toss_won_matches"], toss["toss_lost_matches"]],
+        "Wins": [toss["toss_won_wins"], toss["toss_lost_wins"]],
     })
-    
-    if toss_data['Total Matches'].sum() > 0:
-        fig_toss = go.Figure(data=[
-            go.Bar(name='Total Matches', x=toss_data['Scenario'], y=toss_data['Total Matches'], marker_color=TEXT_MUTED),
-            go.Bar(name='Wins', x=toss_data['Scenario'], y=toss_data['Wins'], marker_color=SUCCESS)
-        ])
-        fig_toss.update_layout(barmode='group')
-        apply_chart_theme(fig_toss)
-        st.plotly_chart(fig_toss, use_container_width=True)
-    else:
-        st.info("No toss data available.")
+    fig = go.Figure(data=[
+        go.Bar(name="Total Matches", x=toss_df["Scenario"], y=toss_df["Total Matches"], marker_color=TEXT_MUTED),
+        go.Bar(name="Wins", x=toss_df["Scenario"], y=toss_df["Wins"], marker_color=SUCCESS),
+    ])
+    fig.update_layout(barmode="group", height=380)
+    st.plotly_chart(apply_chart_theme(fig), use_container_width=True)
 
-st.markdown("<hr style='opacity: 0.2;'>", unsafe_allow_html=True)
+spacer()
 
-# Section 3: Head-to-Head Performance
-st.markdown("### Head-to-Head Performance")
-h2h = filtered_matches.groupby('opponent').agg(
-    matches=('match_id', 'count'),
-    wins=('winner', lambda x: (x == selected_team).sum()),
-    losses=('winner', lambda x: (x != selected_team).sum()) # Note: simplified, includes ties/no result as loss for now.
-).reset_index()
+# ──────────────────────────────────────────────────────────────
+# Head-to-Head
+# ──────────────────────────────────────────────────────────────
 
-# Fix true losses
-h2h['no_results'] = filtered_matches.groupby('opponent').apply(lambda x: (x['result'] == 'no result').sum()).values
-h2h['losses'] = h2h['matches'] - h2h['wins'] - h2h['no_results']
-
-h2h['win_pct'] = np.where(
-    (h2h['matches'] - h2h['no_results']) > 0,
-    (h2h['wins'] / (h2h['matches'] - h2h['no_results'])) * 100,
-    0
-)
-h2h = h2h.sort_values('win_pct', ascending=False)
-
-h2h_c1, h2h_c2 = st.columns([1, 1])
-with h2h_c1:
-    h2h_display = h2h[['opponent', 'matches', 'wins', 'losses', 'win_pct']].rename(
-        columns={'opponent': 'Opponent', 'matches': 'Matches', 'wins': 'Wins', 'losses': 'Losses', 'win_pct': 'Win %'}
-    )
-    st.dataframe(h2h_display.style.format({'Win %': '{:.1f}%'}), use_container_width=True, hide_index=True)
-with h2h_c2:
-    fig3 = px.bar(
-        h2h, y='opponent', x='win_pct', orientation='h', 
-        color='win_pct', color_continuous_scale=px.colors.sequential.Viridis
-    )
-    fig3.update_layout(yaxis={'categoryorder': 'total ascending'}, yaxis_title="Opponent", xaxis_title="Win Percentage")
-    apply_chart_theme(fig3)
-    st.plotly_chart(fig3, use_container_width=True)
-
-st.markdown("<hr style='opacity: 0.2;'>", unsafe_allow_html=True)
-
-# Section 4 & 5: Batting and Bowling Performance by Season
-if not filtered_deliveries.empty:
-    st.markdown("### Batting Performance by Season")
-    batting_del = filtered_deliveries[filtered_deliveries['batting_team'] == selected_team]
-    if not batting_del.empty:
-        # Some deliveries files use 'is_boundary', others use similar flags. 
-        # Fallbacks:
-        runs_col = 'batter_runs' if 'batter_runs' in batting_del.columns else 'runs_off_bat'
-        boundary_col = 'is_boundary' if 'is_boundary' in batting_del.columns else None
-        
-        bat_season = batting_del.groupby('season').agg(
-            runs=(runs_col, 'sum'),
-            balls=('ball', 'count')
+section_header("Head-to-Head Record", "Performance Against Every Opponent", "⚔️")
+h2h = ta.head_to_head(matches, selected_team)
+if h2h.empty:
+    empty_state("No head-to-head data available.")
+else:
+    col1, col2 = st.columns([1, 1])
+    with col1:
+        display = h2h.rename(columns={
+            "opponent": "Opponent", "matches": "Matches", "wins": "Wins",
+            "losses": "Losses", "win_pct": "Win %",
+        })
+        st.dataframe(display[["Opponent", "Matches", "Wins", "Losses", "Win %"]],
+                     use_container_width=True, hide_index=True)
+    with col2:
+        fig = px.bar(
+            h2h.dropna(subset=["win_pct"]), y="opponent", x="win_pct", orientation="h",
+            color="win_pct", color_continuous_scale=px.colors.sequential.Viridis,
+            labels={"opponent": "", "win_pct": "Win %"},
         )
-        if boundary_col:
-            bat_season['boundaries'] = batting_del.groupby('season')[boundary_col].sum()
-        bat_season = bat_season.reset_index()
-        
-        bat_season['sr'] = np.where(bat_season['balls'] > 0, (bat_season['runs'] / bat_season['balls']) * 100, 0)
-        bat_season['season'] = bat_season['season'].astype(str)
-        
-        fig_bat = make_subplots(specs=[[{"secondary_y": True}]])
-        fig_bat.add_trace(go.Bar(x=bat_season['season'], y=bat_season['runs'], name="Total Runs", marker_color=PRIMARY), secondary_y=False)
-        fig_bat.add_trace(go.Scatter(x=bat_season['season'], y=bat_season['sr'], name="Avg Strike Rate", mode="lines+markers", line=dict(color=ACCENT)), secondary_y=True)
-        
-        fig_bat.update_layout(yaxis_title="Total Runs", yaxis2_title="Strike Rate")
-        apply_chart_theme(fig_bat)
-        st.plotly_chart(fig_bat, use_container_width=True)
+        fig.update_layout(yaxis={"categoryorder": "total ascending"}, coloraxis_showscale=False)
+        st.plotly_chart(apply_chart_theme(fig), use_container_width=True)
 
-    st.markdown("<hr style='opacity: 0.2;'>", unsafe_allow_html=True)
-    st.markdown("### Bowling Performance by Season")
-    bowling_del = filtered_deliveries[filtered_deliveries['bowling_team'] == selected_team]
-    if not bowling_del.empty:
-        wicket_col = 'is_wicket' if 'is_wicket' in bowling_del.columns else 'wicket'
-        runs_conceded_col = 'total_runs'
-        
-        legal_col = 'is_legal_delivery'
-        if 'is_legal_delivery' not in bowling_del.columns:
-            if 'legal_delivery' in bowling_del.columns:
-                legal_col = 'legal_delivery'
-            else:
-                legal_col = None
-        
-        if legal_col:
-            bowl_season = bowling_del.groupby('season').agg(
-                wickets=(wicket_col, 'sum'),
-                runs_conceded=(runs_conceded_col, 'sum'),
-                legal_balls=(legal_col, 'sum')
-            ).reset_index()
-            bowl_season['overs'] = bowl_season['legal_balls'] / 6
-        else:
-            bowl_season = bowling_del.groupby('season').agg(
-                wickets=(wicket_col, 'sum'),
-                runs_conceded=(runs_conceded_col, 'sum'),
-                balls=('ball', 'count')
-            ).reset_index()
-            bowl_season['overs'] = bowl_season['balls'] / 6
-            
-        bowl_season['economy'] = np.where(bowl_season['overs'] > 0, bowl_season['runs_conceded'] / bowl_season['overs'], 0)
-        bowl_season['season'] = bowl_season['season'].astype(str)
-        
-        fig_bowl = make_subplots(specs=[[{"secondary_y": True}]])
-        fig_bowl.add_trace(go.Bar(x=bowl_season['season'], y=bowl_season['wickets'], name="Wickets", marker_color=SECONDARY), secondary_y=False)
-        fig_bowl.add_trace(go.Scatter(x=bowl_season['season'], y=bowl_season['economy'], name="Economy Rate", mode="lines+markers", line=dict(color=WARNING)), secondary_y=True)
-        
-        fig_bowl.update_layout(yaxis_title="Wickets", yaxis2_title="Economy Rate")
-        apply_chart_theme(fig_bowl)
-        st.plotly_chart(fig_bowl, use_container_width=True)
+spacer()
 
-st.markdown("<hr style='opacity: 0.2;'>", unsafe_allow_html=True)
+# ──────────────────────────────────────────────────────────────
+# Batting / Bowling by Season
+# ──────────────────────────────────────────────────────────────
 
-# Match Log Table
-st.markdown("### Recent Match Log")
-match_log = filtered_matches.sort_values('date', ascending=False).head(20).copy()
+section_header("Batting Performance by Season", "Runs and Strike Rate", "🏏")
+bat_season = ta.team_batting_by_season(deliveries, matches, selected_team)
+if bat_season.empty:
+    empty_state("No batting data available.")
+else:
+    fig = make_subplots(specs=[[{"secondary_y": True}]])
+    fig.add_trace(go.Bar(x=bat_season["season"], y=bat_season["runs"], name="Total Runs", marker_color=PRIMARY), secondary_y=False)
+    fig.add_trace(go.Scatter(x=bat_season["season"], y=bat_season["strike_rate"], name="Strike Rate",
+                              mode="lines+markers", line=dict(color=ACCENT)), secondary_y=True)
+    fig.update_layout(yaxis_title="Total Runs", yaxis2_title="Strike Rate", xaxis=dict(type="category"))
+    st.plotly_chart(apply_chart_theme(fig), use_container_width=True)
 
-def get_match_result(row):
-    if row['winner'] == selected_team: return "Won"
-    elif row['result'] == 'no result': return "No Result"
-    else: return "Lost"
+spacer()
 
-match_log['Result'] = match_log.apply(get_match_result, axis=1)
+section_header("Bowling Performance by Season", "Wickets and Economy", "🎳")
+bowl_season = ta.team_bowling_by_season(deliveries, matches, selected_team)
+if bowl_season.empty:
+    empty_state("No bowling data available.")
+else:
+    fig = make_subplots(specs=[[{"secondary_y": True}]])
+    fig.add_trace(go.Bar(x=bowl_season["season"], y=bowl_season["wickets"], name="Wickets", marker_color=SECONDARY), secondary_y=False)
+    fig.add_trace(go.Scatter(x=bowl_season["season"], y=bowl_season["economy"], name="Economy",
+                              mode="lines+markers", line=dict(color=WARNING)), secondary_y=True)
+    fig.update_layout(yaxis_title="Wickets", yaxis2_title="Economy", xaxis=dict(type="category"))
+    st.plotly_chart(apply_chart_theme(fig), use_container_width=True)
 
-display_cols = {
-    'date': 'Date',
-    'opponent': 'Opponent',
-    'venue': 'Venue',
-    'Result': 'Result',
-    'result_margin': 'Margin',
-    'toss_winner': 'Toss Winner',
-    'toss_decision': 'Toss Decision',
-    'player_of_match': 'POTM'
-}
+spacer()
 
-match_log = match_log[list(display_cols.keys())].rename(columns=display_cols)
-st.dataframe(match_log, use_container_width=True, hide_index=True)
+# ──────────────────────────────────────────────────────────────
+# Match Log
+# ──────────────────────────────────────────────────────────────
 
-st.markdown("<br>", unsafe_allow_html=True)
-st.markdown(insight_card(
+section_header("Recent Match Log", "Most Recent 20 Matches", "📋")
+match_log = ta.team_match_log(matches, selected_team, limit=20)
+render_table(match_log, filename=f"{selected_team.replace(' ', '_')}_match_log.csv", key="team_log_download")
+
+spacer()
+insight_card(
     "Team Assessment",
-    f"**{selected_team}** has an overall win rate of **{win_pct:.1f}%** in the selected timeframe. Analyze the historical trends and head-to-head match-ups to derive actionable team strategies.",
-    "💡",
-    "primary"
-), unsafe_allow_html=True)
+    f"<b>{selected_team}</b> has an overall win rate of <b>{format_percent(record['win_pct'])}</b> "
+    "in the selected timeframe. Review the head-to-head and seasonal trends above to derive "
+    "actionable team strategies.",
+    icon="💡", variant="info",
+)
+
+page_footer("CPIS &nbsp;·&nbsp; Team Intelligence Suite &nbsp;·&nbsp; Powered by Cricsheet Engine")
