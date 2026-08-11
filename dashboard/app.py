@@ -44,6 +44,7 @@ from src.visualizations.charts import (
     toss_decision_chart,
     toss_win_correlation_chart,
 )
+from src.visualizations.tables import format_number
 
 # ──────────────────────────────────────────────────────────────
 # Page Configuration
@@ -109,6 +110,9 @@ with st.sidebar:
 
     raw_seasons = matches_raw["season"].dropna().unique()
     season_list = sorted([int(s) for s in raw_seasons])
+    season_range_label = (
+        f"{season_list[0]} – {season_list[-1]}" if season_list else "N/A"
+    )
     selected_season = st.selectbox(
         "Season",
         ["All"] + season_list,
@@ -134,9 +138,9 @@ with st.sidebar:
         f"margin:0 0 12px 0;'>Dataset Metrics</p>",
         unsafe_allow_html=True,
     )
-    st.metric("Seasons", "2008 – 2026")
-    st.metric("Matches", f"{raw_metrics['matches']:,}")
-    st.metric("Players", f"{raw_metrics['players']:,}")
+    st.metric("Seasons", season_range_label)
+    st.metric("Matches", format_number(raw_metrics['matches']))
+    st.metric("Players", format_number(raw_metrics['players']))
 
 # ──────────────────────────────────────────────────────────────
 # Apply Filters
@@ -173,7 +177,7 @@ statistics = league_statistics(matches, deliveries)
 filter_label = (
     str(selected_season)
     if selected_season != "All"
-    else "2008 – 2026"
+    else season_range_label
 )
 
 hero_banner(
@@ -251,15 +255,28 @@ st.plotly_chart(
 # Insight Callout Card
 # ──────────────────────────────────────────────────────────────
 
+_season_text = (
+    f"The highest scoring season in this view was <b>{records['highest_scoring_season']}</b>. "
+    if records["highest_scoring_season"] is not None
+    else ""
+)
+_team_text = (
+    f"<b>{records['best_team']}</b> leads the win leaderboard in this view. "
+    if records["best_team"] is not None
+    else ""
+)
+_venue_text = (
+    f"<b>{records['most_used_venue']}</b> is the most frequently used venue in this view."
+    if records["most_used_venue"] is not None
+    else ""
+)
+_insight_body = (_season_text + _team_text + _venue_text) or (
+    "Not enough data under the current filters to generate insights."
+)
+
 insight_card(
     title="League Intelligence Insights",
-    body=(
-        f"The highest scoring season in this view was "
-        f"<b>{records['highest_scoring_season']}</b>. "
-        f"<b>{records['best_team']}</b> leads the all-time win leaderboard. "
-        f"<b>{records['most_used_venue']}</b> is the most frequently used venue "
-        f"in IPL history."
-    ),
+    body=_insight_body,
     icon="💡",
     variant="info",
 )
@@ -342,35 +359,35 @@ s1, s2, s3, s4, s5 = st.columns(5)
 with s1:
     metric_card(
         "1st Innings Avg",
-        str(statistics["first_innings_avg"]),
+        format_number(statistics["first_innings_avg"], 2),
         icon="🏏",
         subtitle="Average Team Score",
     )
 with s2:
     metric_card(
         "2nd Innings Avg",
-        str(statistics["second_innings_avg"]),
+        format_number(statistics["second_innings_avg"], 2),
         icon="🎯",
         subtitle="Average Chase Score",
     )
 with s3:
     metric_card(
         "Runs / Match",
-        str(statistics["average_runs_per_match"]),
+        format_number(statistics["average_runs_per_match"], 2),
         icon="🔥",
         subtitle="Combined Avg",
     )
 with s4:
     metric_card(
         "Wickets / Match",
-        str(statistics["average_wickets_per_match"]),
+        format_number(statistics["average_wickets_per_match"], 2),
         icon="🎳",
         subtitle="Avg Wickets Fallen",
     )
 with s5:
     metric_card(
         "Run Rate",
-        str(statistics["average_run_rate"]),
+        format_number(statistics["average_run_rate"], 2),
         icon="⚡",
         subtitle="League Avg Run Rate",
     )
