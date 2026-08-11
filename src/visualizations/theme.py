@@ -7,11 +7,13 @@ Exports:
   - Color and spacing constants (used by all modules)
   - apply_chart_theme(fig)  — applies the CPIS dark Plotly layout to any figure
   - inject_css()            — returns the global premium dark stylesheet string
+  - render_html(html)       — safely renders a multi-line HTML template
 """
 
 from __future__ import annotations
 
 import plotly.graph_objects as go
+import streamlit as st
 
 
 # =========================
@@ -91,16 +93,6 @@ _PLOTLY_LAYOUT = dict(
         color=TEXT_PRIMARY,
         size=12,
     ),
-    title=dict(
-        font=dict(
-            family=FONT_FAMILY,
-            color=TEXT_PRIMARY,
-            size=15,
-        ),
-        x=0.01,
-        xanchor="left",
-        pad=dict(l=4, t=4),
-    ),
     margin=dict(l=20, r=20, t=50, b=20),
     xaxis=dict(
         gridcolor="#1E293B",
@@ -122,6 +114,15 @@ _PLOTLY_LAYOUT = dict(
         bordercolor=BORDER,
         borderwidth=1,
     ),
+    # Radar/polar charts (used by the player/team comparison radar) have
+    # their own background rect independent of paper_bgcolor -- without
+    # this it renders as opaque white regardless of the rest of the dark
+    # theme. Harmless to set unconditionally on non-polar figures.
+    polar=dict(
+        bgcolor="rgba(0,0,0,0)",
+        radialaxis=dict(gridcolor="#1E293B", linecolor="#1E293B", tickfont=dict(color=TEXT_SECONDARY, size=10)),
+        angularaxis=dict(gridcolor="#1E293B", linecolor="#1E293B", tickfont=dict(color=TEXT_SECONDARY, size=11)),
+    ),
     hoverlabel=dict(
         bgcolor="#0F172A",
         bordercolor=PRIMARY,
@@ -131,10 +132,52 @@ _PLOTLY_LAYOUT = dict(
 )
 
 
+_TITLE_STYLE = dict(
+    font=dict(family=FONT_FAMILY, color=TEXT_PRIMARY, size=15),
+    x=0.01,
+    xanchor="left",
+    pad=dict(l=4, t=4),
+)
+
+
 def apply_chart_theme(fig: go.Figure) -> go.Figure:
-    """Apply the CPIS dark Plotly theme to any Plotly figure."""
+    """Apply the CPIS dark Plotly theme to any Plotly figure.
+
+    Title styling is applied only if the figure already has title text.
+    Merging a title dict (even one with no `text`) onto a titleless
+    figure creates an empty title object that Plotly's frontend renders
+    as the literal string "undefined" -- a real bug found via an actual
+    rendered screenshot (nothing at the Python/data layer catches this,
+    since the figure object itself is a perfectly valid Plotly figure).
+    """
     fig.update_layout(**_PLOTLY_LAYOUT)
+    if fig.layout.title and fig.layout.title.text:
+        fig.update_layout(title=_TITLE_STYLE)
     return fig
+
+
+def render_html(html: str) -> None:
+    """Render a multi-line HTML template via st.markdown, safely.
+
+    Streamlit's frontend follows CommonMark's raw-HTML-block rules: a
+    block-level tag like <div> is treated as raw HTML only until the
+    first *blank line*, after which the remaining content is reprocessed
+    as Markdown -- and a readably-indented multi-line HTML template (4+
+    leading spaces per nested line, the natural way to write one in an
+    f-string) then gets misread as an indented code block. This silently
+    rendered several components -- notably hero_banner() and
+    metric_card() -- as literal HTML source text instead of a styled
+    element, on every page, until caught by an actual rendered
+    screenshot (streamlit.testing.v1.AppTest does not catch this: it
+    inspects the Python string handed to st.markdown(), not the
+    browser-rendered output).
+
+    Stripping blank lines and per-line indentation before rendering
+    avoids both failure modes without changing the visual result --
+    HTML doesn't care about whitespace between tags.
+    """
+    cleaned = "\n".join(line.strip() for line in html.strip().splitlines() if line.strip())
+    st.markdown(cleaned, unsafe_allow_html=True)
 
 
 # =========================
@@ -160,6 +203,20 @@ def inject_css() -> str:
         padding: 2rem 2.5rem 4rem 2.5rem !important;
         max-width: 1440px !important;
         background-color: {BACKGROUND} !important;
+    }}
+
+    /* ── Element Wrappers ─────────────────────────────────
+       Streamlit wraps every st.markdown()/custom-HTML block in its own
+       container, which defaults to an opaque white background. Custom
+       card/banner components (hero_banner, metric_card, insight_card)
+       use a semi-transparent inline background expecting the true dark
+       page background behind them; without this, they render washed-out
+       near-white instead of the intended subtle dark tint. */
+    [data-testid="stMarkdownContainer"],
+    [data-testid="element-container"],
+    [data-testid="stVerticalBlock"],
+    .element-container {{
+        background-color: transparent !important;
     }}
 
     /* ── Sidebar Styling ─────────────────────────────────── */

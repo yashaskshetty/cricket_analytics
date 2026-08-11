@@ -14,10 +14,10 @@ Exports:
 
 from __future__ import annotations
 
-import textwrap
 import streamlit as st
 
 from src.visualizations.theme import (
+    render_html,
     PRIMARY,
     SECONDARY,
     ACCENT,
@@ -103,7 +103,7 @@ def hero_banner(
     </div>
 </div>
 """
-    st.markdown(textwrap.dedent(html), unsafe_allow_html=True)
+    render_html(html)
 
 
 def metric_card(
@@ -175,7 +175,7 @@ def metric_card(
     {delta_html}
 </div>
 """
-    st.markdown(textwrap.dedent(html), unsafe_allow_html=True)
+    render_html(html)
 
 
 def insight_card(
@@ -191,15 +191,21 @@ def insight_card(
         "warning": WARNING,
         "danger": DANGER,
     }
+    # Opaque dark-tinted colors, not a transparent overlay: Streamlit
+    # wraps custom HTML in its own element container, which isn't
+    # guaranteed to have the page's dark background directly behind it,
+    # so a low-alpha rgba() here can render washed-out near-white
+    # instead of the intended subtle tint (found via an actual rendered
+    # screenshot -- this doesn't show up in any Python-level check).
     _bg_colors = {
-        "info": "rgba(0, 242, 254, 0.04)",
-        "success": "rgba(16, 185, 129, 0.04)",
-        "warning": "rgba(245, 158, 11, 0.04)",
-        "danger": "rgba(239, 68, 68, 0.04)",
+        "info": "#12233A",
+        "success": "#102A22",
+        "warning": "#2B2410",
+        "danger": "#2A1620",
     }
 
     accent = _border_colors.get(variant, PRIMARY)
-    bg = _bg_colors.get(variant, "rgba(0, 242, 254, 0.04)")
+    bg = _bg_colors.get(variant, "#12233A")
 
     html = f"""
 <div style="
@@ -229,7 +235,7 @@ def insight_card(
     ">{body}</p>
 </div>
 """
-    st.markdown(textwrap.dedent(html), unsafe_allow_html=True)
+    render_html(html)
 
 
 def nav_card(
@@ -264,4 +270,4 @@ def nav_card(
     ">{desc}</p>
 </div>
 """
-    st.markdown(textwrap.dedent(html), unsafe_allow_html=True)
+    render_html(html)
