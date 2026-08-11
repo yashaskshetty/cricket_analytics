@@ -167,7 +167,7 @@ inside `src/` so `analytics` resolves as a package.
 | Venues | `dashboard/pages/venues.py` | Scoring profile, bat-first/chase split, phase economy |
 | Matches | `dashboard/pages/matches.py` | Tabbed match-analysis workflow: progression (worm/Manhattan/run-rate), performances, wickets & overs, match details |
 | Comparison | `dashboard/pages/comparison.py` | Player-vs-player or team-vs-team, rendered as visual vs-bars rather than a table |
-| Intelligence Layer | `dashboard/pages/intelligence.py` | Rankings (deterministic), model-generated form projection and match win-probability with real evaluation metrics, and a deterministic natural-language query router |
+| Intelligence Layer | `dashboard/pages/intelligence.py` | Rankings (deterministic); model-generated form projection, match win-probability, and batter similarity with real evaluation metrics; **Ask CPIS** — a natural-language query interface (head-to-head, bowler-type matchups, venue/season/phase-scoped superlatives, chase/defend strength, conversational follow-ups) rendered as a structured, multi-turn intelligence feed |
 
 ## Analytics Methodology
 
@@ -198,22 +198,30 @@ Cricket-correctness conventions applied consistently across the analytics layer:
 The Intelligence Layer page (`dashboard/pages/intelligence.py`) draws on two genuinely different
 kinds of output, and never blurs them:
 
-- **Deterministic, rules-based** (`src/intelligence/{insights,rankings,query_router}.py`):
-  rankings, league insights, and the natural-language query router. No model, no randomness —
-  every number traces back to a real aggregation in `src/analytics/*.py`. The query router
-  recognizes a fixed set of question shapes and calls a real function for each; unrecognized
-  questions say so honestly rather than guessing. There is no LLM call anywhere in this path
-  today — see `CPIS_LLM_PROVIDER` in `query_router.py` for the (currently inert) architecture
-  seam for a future one.
+- **Deterministic, rules-based** (`src/intelligence/{insights,rankings,query_router,
+  bowler_styles}.py`): rankings, league insights, and the natural-language query router (Ask
+  CPIS). No model, no randomness — every number traces back to a real aggregation in
+  `src/analytics/*.py`. The router recognizes head-to-head matchups, bowler-type breakdowns,
+  venue/season/phase-scoped superlatives, chase/defend team strength, and conversational
+  follow-ups ("what about strike rate?" resolves against whichever player/team was last
+  discussed), calling a real function for each; unrecognized questions say so honestly rather
+  than guessing. Bowler-type analysis (`bowler_styles.py`) uses a small curated reference table
+  for bowling arm/type — Cricsheet's ball-by-ball data has no such metadata at all — with
+  coverage always reported so partial categorization is never presented as complete. There is no
+  LLM call anywhere in this path today — see `CPIS_LLM_PROVIDER` in `query_router.py` for the
+  (currently inert) architecture seam for a future one.
 - **Model-generated** (`src/intelligence/prediction.py`): a from-scratch (no scikit-learn)
-  recency-weighted form projection and a logistic-regression match win-probability model, both
-  trained and evaluated on real historical data with leakage-safe, chronological train/test
-  splits. Every prediction on the page is shown next to its actually-measured evaluation metric
-  (MAE vs. baseline; accuracy and log-loss vs. a coin-flip baseline) — including the honest,
-  unflattering result that the win-probability model does not clearly beat a majority-class
-  baseline on this dataset (team win-rate differential and toss outcome carry genuinely weak
-  signal for T20 outcomes; verified via raw feature correlation, not assumed). Nothing here
-  fabricates a confidence or accuracy figure.
+  recency-weighted form projection, a logistic-regression match win-probability model, and an
+  unsupervised nearest-neighbor batter-similarity model. The two supervised models are trained
+  and evaluated on real historical data with leakage-safe, chronological train/test splits, and
+  every prediction is shown next to its actually-measured evaluation metric (MAE vs. baseline;
+  accuracy and log-loss vs. a coin-flip baseline) — including the honest, unflattering result
+  that the win-probability model does not clearly beat a majority-class baseline on this dataset
+  (team win-rate differential and toss outcome carry genuinely weak signal for T20 outcomes;
+  verified via raw feature correlation, not assumed). The similarity model is unsupervised, so it
+  deliberately reports no accuracy figure — there's no ground-truth "correct" similar player to
+  measure against, and fabricating one would violate this project's "never fabricate" rule more
+  than the honest omission does. Nothing here fabricates a confidence or accuracy figure.
 
 `src/intelligence/scouting.py` and `recommendation.py` are documented, `NotImplementedError`
 stubs describing an intended future design (percentile-based scouting reports, phase-split
