@@ -240,6 +240,64 @@ if not match_deliveries.empty:
     merged_o = merged_o.sort_values('over')
     st.dataframe(merged_o, use_container_width=True, hide_index=True)
 
+# Section 5: Run Rate Progression
+st.subheader("Run Rate Progression")
+rr_data = []
+for inn_num, df, t_name in [(1, inn1_data, t1_name), (2, inn2_data, t2_name)]:
+    if not df.empty:
+        progression = ma.run_rate_progression(df)
+        if not progression.empty:
+            progression = progression.assign(Innings=f"{t_name} (Inn {inn_num})")
+            rr_data.append(progression)
+
+if rr_data:
+    rr_df = pd.concat(rr_data, ignore_index=True)
+    fig_rr = px.line(
+        rr_df, x="over_number", y="run_rate", color="Innings", markers=True,
+        labels={"over_number": "Over", "run_rate": "Run Rate"},
+        color_discrete_sequence=[PALETTE[0], PALETTE[1]],
+    )
+    apply_chart_theme(fig_rr)
+    st.plotly_chart(fig_rr, use_container_width=True)
+else:
+    st.info("Run rate progression unavailable.")
+
+# Section 6: Fall of Wickets
+st.subheader("Fall of Wickets")
+fow_col1, fow_col2 = st.columns(2)
+for col, inn_num, df, t_name in [(fow_col1, 1, inn1_data, t1_name), (fow_col2, 2, inn2_data, t2_name)]:
+    with col:
+        st.markdown(f"**Innings {inn_num}: {t_name}**")
+        fow = ma.fall_of_wickets(df)
+        if fow.empty:
+            st.info("No wickets fell in this innings.")
+        else:
+            display_fow = fow.rename(columns={
+                "wicket_number": "Wkt", "score": "Score", "over_ball": "Over",
+                "player_out": "Batter", "dismissal_kind": "Dismissal",
+            })
+            st.dataframe(display_fow, use_container_width=True, hide_index=True)
+
+# Section 7: Partnerships
+st.subheader("Partnerships")
+partnership_col1, partnership_col2 = st.columns(2)
+for col, inn_num, df, t_name in [(partnership_col1, 1, inn1_data, t1_name), (partnership_col2, 2, inn2_data, t2_name)]:
+    with col:
+        st.markdown(f"**Innings {inn_num}: {t_name}**")
+        partnerships = ma.partnership_breakdown(df)
+        if partnerships.empty:
+            st.info("Partnership data unavailable for this innings.")
+        else:
+            fig_partnership = px.bar(
+                partnerships, x="runs", y="batters", orientation="h",
+                labels={"runs": "Runs", "batters": ""},
+                color_discrete_sequence=[PALETTE[0]],
+                hover_data=["balls"],
+            )
+            fig_partnership.update_layout(yaxis={"categoryorder": "total ascending"}, height=320)
+            apply_chart_theme(fig_partnership)
+            st.plotly_chart(fig_partnership, use_container_width=True)
+
 # Match Details
 st.subheader("Match Details")
 details_col1, details_col2 = st.columns(2)
