@@ -480,16 +480,21 @@ Analytics layer should remain reusable.
 
 ---
 
-# Future Modules
+# Intelligence Layer Status
 
-AI Insights: deterministic version shipped (src/intelligence/insights.py,
-rankings.py, dashboard/pages/ai_assistant.py). Still future work: an
-actual RAG/LLM layer consuming rankings.py's structured output for
-natural-language queries.
+Shipped: deterministic rankings/insights (src/intelligence/insights.py,
+rankings.py), a deterministic pattern-based natural-language query
+router (src/intelligence/query_router.py), a from-scratch recency-
+weighted form-projection model, and a from-scratch logistic-regression
+match win-probability model (both in src/intelligence/prediction.py,
+trained/evaluated on real historical data with leakage-safe
+chronological splits) -- all surfaced on dashboard/pages/intelligence.py.
 
-Player Recommendations (recommendation.py stub exists, not implemented)
-
-Match Prediction
+Still future work: an actual LLM integration behind query_router.py's
+CPIS_LLM_PROVIDER seam (currently inert -- the router always falls back
+to its deterministic path), and player scouting reports / matchup
+recommendations (scouting.py / recommendation.py are documented
+NotImplementedError stubs describing the intended design).
 
 Win Probability
 

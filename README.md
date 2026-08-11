@@ -159,15 +159,15 @@ inside `src/` so `analytics` resolves as a package.
 
 | Page | File | What it shows |
 |---|---|---|
-| Home | `dashboard/app.py` | League KPIs, run/wicket trends, toss analysis, insight callouts |
-| Players | `dashboard/pages/players.py` | Batting/bowling tabs, phase splits, season trends, match log |
-| Batting Analytics | `dashboard/pages/batting.py` | Qualified batting leaderboards, phase specialists |
-| Bowling Analytics | `dashboard/pages/bowling.py` | Qualified bowling leaderboards, phase specialists |
-| Teams | `dashboard/pages/teams.py` | Win/loss record, head-to-head, toss impact |
+| Home | `dashboard/app.py` | Product identity hero, live dataset readout, data-derived intelligence feed, league trend/win/toss charts |
+| Players | `dashboard/pages/players.py` | Tabbed intelligence profile: overview + scouting summary, batting/bowling deep dives (season, phase, venue, opposition), percentile ranking, model-generated form projection |
+| Batting Analytics | `dashboard/pages/batting.py` | Qualified leaderboards, phase heatmap, average-vs-strike-rate quadrant |
+| Bowling Analytics | `dashboard/pages/bowling.py` | Qualified leaderboards, phase heatmap, economy-vs-average quadrant |
+| Teams | `dashboard/pages/teams.py` | Win/loss record, six-axis strength radar (batting/bowling/powerplay/death/chase/defend), head-to-head, toss impact |
 | Venues | `dashboard/pages/venues.py` | Scoring profile, bat-first/chase split, phase economy |
-| Matches | `dashboard/pages/matches.py` | Single-match scorecard, worm/Manhattan charts |
-| Comparison | `dashboard/pages/comparision.py` | 2–4 player or team-vs-team comparison |
-| AI Insights | `dashboard/pages/ai_assistant.py` | Deterministic league insights and rankings |
+| Matches | `dashboard/pages/matches.py` | Tabbed match-analysis workflow: progression (worm/Manhattan/run-rate), performances, wickets & overs, match details |
+| Comparison | `dashboard/pages/comparison.py` | Player-vs-player or team-vs-team, rendered as visual vs-bars rather than a table |
+| Intelligence Layer | `dashboard/pages/intelligence.py` | Rankings (deterministic), model-generated form projection and match win-probability with real evaluation metrics, and a deterministic natural-language query router |
 
 ## Analytics Methodology
 
@@ -193,11 +193,28 @@ Cricket-correctness conventions applied consistently across the analytics layer:
 - **Match phases**: Powerplay (overs 1–6), Middle Overs (7–15), Death Overs (16–20) — fixed T20
   boundaries, appropriate here since the dataset is 100% T20 (IPL).
 
-### AI Insights honesty
+### Intelligence layer honesty
 
-`dashboard/pages/ai_assistant.py` and `src/intelligence/{insights,rankings}.py` compute
-everything with plain rules-based aggregation over real data — there is no LLM call anywhere in
-this path, and the page says so explicitly in its "About this Insights Engine" panel.
+The Intelligence Layer page (`dashboard/pages/intelligence.py`) draws on two genuinely different
+kinds of output, and never blurs them:
+
+- **Deterministic, rules-based** (`src/intelligence/{insights,rankings,query_router}.py`):
+  rankings, league insights, and the natural-language query router. No model, no randomness —
+  every number traces back to a real aggregation in `src/analytics/*.py`. The query router
+  recognizes a fixed set of question shapes and calls a real function for each; unrecognized
+  questions say so honestly rather than guessing. There is no LLM call anywhere in this path
+  today — see `CPIS_LLM_PROVIDER` in `query_router.py` for the (currently inert) architecture
+  seam for a future one.
+- **Model-generated** (`src/intelligence/prediction.py`): a from-scratch (no scikit-learn)
+  recency-weighted form projection and a logistic-regression match win-probability model, both
+  trained and evaluated on real historical data with leakage-safe, chronological train/test
+  splits. Every prediction on the page is shown next to its actually-measured evaluation metric
+  (MAE vs. baseline; accuracy and log-loss vs. a coin-flip baseline) — including the honest,
+  unflattering result that the win-probability model does not clearly beat a majority-class
+  baseline on this dataset (team win-rate differential and toss outcome carry genuinely weak
+  signal for T20 outcomes; verified via raw feature correlation, not assumed). Nothing here
+  fabricates a confidence or accuracy figure.
+
 `src/intelligence/scouting.py` and `recommendation.py` are documented, `NotImplementedError`
 stubs describing an intended future design (percentile-based scouting reports, phase-split
 matchup analysis) — not fake functionality, and not silently empty either.
