@@ -9,7 +9,21 @@ Project: AI-Powered Cricket Analytics & Performance Intelligence System
 
 from __future__ import annotations
 
-from typing import Any, Dict
+from typing import Any, Dict, Iterable
+
+LIST_SEPARATOR = " | "
+
+
+def _join(values: Iterable[Any]) -> str | None:
+    """Join a Cricsheet list field into a stable, human-readable string.
+
+    Cricsheet stores several match fields (dates, umpires, officials, teams)
+    as JSON arrays even when analytics code needs a flat scalar. Without this
+    join, pandas serializes the raw list object to CSV as its Python repr
+    (e.g. "['A Deshmukh']"), which is unreadable and unparsable downstream.
+    """
+    items = [str(value) for value in (values or []) if value not in (None, "")]
+    return LIST_SEPARATOR.join(items) if items else None
 
 
 def parse_match(
@@ -43,6 +57,8 @@ def parse_match(
     officials = info.get("officials", {})
 
     teams = info.get("teams", [])
+    dates = info.get("dates", [])
+    umpires = officials.get("umpires", [])
 
     # -----------------------------
     # Match Result
@@ -81,7 +97,8 @@ def parse_match(
 
         # Basic Match Information
         "season": info.get("season"),
-        "dates": info.get("dates", []),
+        "date": dates[0] if dates else None,
+        "dates": _join(dates),
         "city": info.get("city"),
         "venue": info.get("venue"),
 
@@ -90,11 +107,12 @@ def parse_match(
         "gender": info.get("gender"),
         "team_type": info.get("team_type"),
         "balls_per_over": info.get("balls_per_over"),
-        "overs": info.get("overs"),
+        "scheduled_overs": info.get("overs"),
 
         # Teams
         "team1": teams[0] if len(teams) > 0 else None,
         "team2": teams[1] if len(teams) > 1 else None,
+        "teams": _join(teams),
 
         # Toss
         "toss_winner": toss.get("winner"),
@@ -109,16 +127,17 @@ def parse_match(
         "eliminator": outcome.get("eliminator"),
 
         # Awards
-        "player_of_match": info.get("player_of_match", []),
+        "player_of_match": _join(info.get("player_of_match", [])),
 
         # Event
         "event_name": event.get("name"),
-        "match_number": event.get("match_number"),
-        "stage": event.get("stage"),
+        "event_match_number": event.get("match_number"),
+        "event_stage": event.get("stage"),
 
         # Officials
-        "umpires": officials.get("umpires", []),
-        "tv_umpires": officials.get("tv_umpires", []),
-        "match_referees": officials.get("match_referees", []),
-        "reserve_umpires": officials.get("reserve_umpires", []),
+        "umpire1": umpires[0] if len(umpires) > 0 else None,
+        "umpire2": umpires[1] if len(umpires) > 1 else None,
+        "tv_umpires": _join(officials.get("tv_umpires", [])),
+        "match_referees": _join(officials.get("match_referees", [])),
+        "reserve_umpires": _join(officials.get("reserve_umpires", [])),
     }

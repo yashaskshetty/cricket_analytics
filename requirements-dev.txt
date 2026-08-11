@@ -1,0 +1,5 @@
+# Development / testing dependencies.
+# Install alongside dashboard/requirements.txt:
+#   pip install -r dashboard/requirements.txt -r requirements-dev.txt
+-r dashboard/requirements.txt
+pytest==9.1.1

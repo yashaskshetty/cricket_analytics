@@ -1,5 +1,6 @@
+from pathlib import Path
+
 from analytics.batting.batting_base import (
-    load_data,
     calculate_base_metrics,
     build_innings_summary,
 )
@@ -8,7 +9,7 @@ from analytics.batting.batting_innings import (
     calculate_innings_metrics,
 )
 
-from batting_advanced import (
+from analytics.batting.batting_advanced import (
     calculate_batting_metrics,
     calculate_advanced_metrics,
 )
@@ -16,6 +17,27 @@ from batting_advanced import (
 from analytics.batting.batting_phase import (
     calculate_phase_metrics,
 )
+
+import pandas as pd
+
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
+DELIVERIES_PATH = PROJECT_ROOT / "data" / "processed" / "deliveries_cleaned.csv"
+OUTPUT_PATH = PROJECT_ROOT / "data" / "processed" / "batter_stats.csv"
+
+
+def load_data():
+    """Load processed delivery data."""
+
+    deliveries = pd.read_csv(
+        DELIVERIES_PATH,
+        low_memory=False,
+    )
+
+    print(f"Loaded {len(deliveries)} deliveries.")
+
+    return deliveries
+
+
 def save_results(batter_stats):
     """Save batter statistics."""
 
@@ -23,10 +45,10 @@ def save_results(batter_stats):
     print(batter_stats.head(10))
 
     batter_stats.to_csv(
-        "data/processed/batter_stats.csv"
+        OUTPUT_PATH
     )
 
-    print("\n✓ Batter statistics saved successfully.")
+    print("\nBatter statistics saved successfully.")
     print(f"Total Batters: {len(batter_stats)}")
 
 
@@ -57,6 +79,10 @@ def main():
         deliveries,
     )
 
+    batter_stats = calculate_phase_metrics(
+        batter_stats,
+        deliveries,
+    )
 
     save_results(
         batter_stats

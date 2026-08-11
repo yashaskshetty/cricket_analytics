@@ -10,7 +10,7 @@ from parsers.delivery_parser import parse_deliveries
 from parsers.reference_parser import parse_reference
 
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -23,6 +23,8 @@ JSON_DIRECTORY = PROJECT_ROOT / "data" / "raw" / "json"
 INTERIM_DIRECTORY = PROJECT_ROOT / "data" / "interim"
 MATCHES_OUTPUT_PATH = INTERIM_DIRECTORY / "matches.csv"
 DELIVERIES_OUTPUT_PATH = INTERIM_DIRECTORY / "deliveries.csv"
+
+LIST_SEPARATOR = " | "
 
 MATCH_COLUMNS = [
     "match_id",
@@ -59,6 +61,9 @@ MATCH_COLUMNS = [
     "tv_umpires",
     "reserve_umpires",
     "match_referees",
+    "team1_players",
+    "team2_players",
+    "registry_ids",
 ]
 
 DELIVERY_COLUMNS = [
@@ -93,8 +98,6 @@ DELIVERY_COLUMNS = [
     "phase",
 ]
 
-EXTRA_TYPES = ("byes", "legbyes", "noballs", "penalty", "wides")
-
 
 @dataclass
 class ParsingSummary:
@@ -107,224 +110,35 @@ class ParsingSummary:
     skipped_files: list[str] = field(default_factory=list)
 
 
-def _as_mapping(value: Any) -> Mapping[str, Any]:
-    """Return a mapping for nested JSON access, or an empty mapping."""
-    return value if isinstance(value, Mapping) else {}
-
-
-def _as_list(value: Any) -> list[Any]:
-    """Normalize optional scalar/list JSON values to a list."""
-    if value is None:
-        return []
-    if isinstance(value, list):
-        return value
-    if isinstance(value, tuple):
-        return list(value)
-    return [value]
-
-
-def _join_values(values: Any, separator: str = " | ") -> str:
-    """Serialize a scalar or sequence into a stable CSV-friendly string."""
-    return separator.join(
-        str(value) for value in _as_list(values) if value not in (None, "")
-    )
-
-
-def _first_value(values: Any, default: Any = None) -> Any:
-    """Return the first value from an optional Cricsheet list."""
-    normalized_values = _as_list(values)
-    return normalized_values[0] if normalized_values else default
-
-
 def _match_identifier(json_path: Path) -> int | str:
     """Use a numeric filename stem when available, otherwise retain the stem."""
     return int(json_path.stem) if json_path.stem.isdigit() else json_path.stem
 
 
-def _extract_result(outcome: Mapping[str, Any]) -> tuple[str, str, Any]:
-    """Return a normalized result label, margin type, and margin value."""
-    result_by = _as_mapping(outcome.get("by"))
-    if result_by:
-        result_type, result_margin = next(iter(result_by.items()))
-        return str(result_type), str(result_type), result_margin
-    if outcome.get("result"):
-        result = str(outcome["result"])
-        return result, result, None
-    if outcome.get("eliminator"):
-        return "tie", "eliminator", None
-    if outcome.get("winner"):
-        return "winner", "winner", None
-    return "unknown", "unknown", None
+def _squad_fields(reference: dict[str, Any], team1: Any, team2: Any) -> dict[str, Any]:
+    """Flatten per-team squads and the player registry from parsed reference data.
 
+    parse_reference() already extracts this from the Cricsheet JSON; this
+    reshapes it into the flat, delimited-string fields MATCH_COLUMNS expects.
+    """
+    players_by_team: dict[str, list[str]] = {}
+    for record in reference.get("players", []):
+        team = record.get("team")
+        player = record.get("player")
+        if team and player:
+            players_by_team.setdefault(team, []).append(str(player))
 
-def extract_match_record(
-    match_data: Mapping[str, Any],
-    match_id: int | str,
-) -> dict[str, Any]:
-    """Flatten match metadata from one Cricsheet JSON document."""
-    meta = _as_mapping(match_data.get("meta"))
-    info = _as_mapping(match_data.get("info"))
-    event = _as_mapping(info.get("event"))
-    toss = _as_mapping(info.get("toss"))
-    outcome = _as_mapping(info.get("outcome"))
-    officials = _as_mapping(info.get("officials"))
-
-    teams = _as_list(info.get("teams"))
-    dates = [str(date) for date in _as_list(info.get("dates"))]
-    umpires = _as_list(officials.get("umpires"))
-    result, result_type, result_margin = _extract_result(outcome)
+    registry_pairs = [
+        f"{record['player']}:{record['player_id']}"
+        for record in reference.get("registry", [])
+        if record.get("player") and record.get("player_id")
+    ]
 
     return {
-        "match_id": match_id,
-        "data_version": meta.get("data_version"),
-        "created": meta.get("created"),
-        "revision": meta.get("revision"),
-        "season": info.get("season"),
-        "date": _first_value(dates),
-        "dates": _join_values(dates),
-        "city": info.get("city"),
-        "venue": info.get("venue"),
-        "match_type": info.get("match_type"),
-        "gender": info.get("gender"),
-        "team_type": info.get("team_type"),
-        "balls_per_over": info.get("balls_per_over"),
-        "scheduled_overs": info.get("overs"),
-        "team1": teams[0] if len(teams) >= 1 else None,
-        "team2": teams[1] if len(teams) >= 2 else None,
-        "teams": _join_values(teams),
-        "toss_winner": toss.get("winner"),
-        "toss_decision": toss.get("decision"),
-        "winner": outcome.get("winner"),
-        "result": result,
-        "result_type": result_type,
-        "result_margin": result_margin,
-        "outcome_method": outcome.get("method"),
-        "eliminator": outcome.get("eliminator"),
-        "player_of_match": _join_values(info.get("player_of_match")),
-        "event_name": event.get("name"),
-        "event_match_number": event.get("match_number"),
-        "event_stage": event.get("stage"),
-        "umpire1": umpires[0] if len(umpires) >= 1 else None,
-        "umpire2": umpires[1] if len(umpires) >= 2 else None,
-        "tv_umpires": _join_values(officials.get("tv_umpires")),
-        "reserve_umpires": _join_values(officials.get("reserve_umpires")),
-        "match_referees": _join_values(officials.get("match_referees")),
+        "team1_players": LIST_SEPARATOR.join(players_by_team.get(team1, [])) or None,
+        "team2_players": LIST_SEPARATOR.join(players_by_team.get(team2, [])) or None,
+        "registry_ids": LIST_SEPARATOR.join(registry_pairs) or None,
     }
-
-
-def _opposition_team(teams: list[Any], batting_team: Any) -> Any:
-    """Find the bowling team from the match team list."""
-    return next((team for team in teams if team != batting_team), None)
-
-
-def _extract_wicket_fields(wickets: Any) -> dict[str, Any]:
-    """Flatten zero, one, or multiple wickets recorded on a delivery."""
-    wicket_records = [
-        wicket for wicket in _as_list(wickets) if isinstance(wicket, Mapping)
-    ]
-    dismissed_players = [
-        wicket.get("player_out")
-        for wicket in wicket_records
-        if wicket.get("player_out")
-    ]
-    dismissal_kinds = [
-        wicket.get("kind") for wicket in wicket_records if wicket.get("kind")
-    ]
-    fielders: list[str] = []
-    for wicket in wicket_records:
-        for fielder in _as_list(wicket.get("fielders")):
-            if isinstance(fielder, Mapping):
-                fielder_name = fielder.get("name")
-            else:
-                fielder_name = fielder
-            if fielder_name:
-                fielders.append(str(fielder_name))
-
-    return {
-        "is_wicket": int(bool(wicket_records)),
-        "wicket_count": len(wicket_records),
-        "player_dismissed": _join_values(dismissed_players),
-        "dismissal_kind": _join_values(dismissal_kinds),
-        "fielders": _join_values(fielders),
-    }
-
-
-def extract_delivery_records(
-    match_data: Mapping[str, Any],
-    match_id: int | str,
-) -> list[dict[str, Any]]:
-    """Flatten every delivery from every innings in one match."""
-    info = _as_mapping(match_data.get("info"))
-    teams = _as_list(info.get("teams"))
-    delivery_records: list[dict[str, Any]] = []
-
-    for innings_number, innings in enumerate(
-        _as_list(match_data.get("innings")),
-        start=1,
-    ):
-        if not isinstance(innings, Mapping):
-            continue
-
-        batting_team = innings.get("team")
-        bowling_team = _opposition_team(teams, batting_team)
-        target = _as_mapping(innings.get("target"))
-        is_super_over = bool(innings.get("super_over", False))
-
-        for over_data in _as_list(innings.get("overs")):
-            if not isinstance(over_data, Mapping):
-                continue
-
-            over_number = over_data.get("over")
-            for delivery_number, delivery in enumerate(
-                _as_list(over_data.get("deliveries")),
-                start=1,
-            ):
-                if not isinstance(delivery, Mapping):
-                    continue
-
-                runs = _as_mapping(delivery.get("runs"))
-                extras = _as_mapping(delivery.get("extras"))
-                wicket_fields = _extract_wicket_fields(delivery.get("wickets"))
-                extras_present = [
-                    extra_type
-                    for extra_type in EXTRA_TYPES
-                    if extras.get(extra_type, 0)
-                ]
-
-                delivery_records.append(
-                    {
-                        "match_id": match_id,
-                        "inning": innings_number,
-                        "batting_team": batting_team,
-                        "bowling_team": bowling_team,
-                        "is_super_over": int(is_super_over),
-                        "target_runs": target.get("runs"),
-                        "target_overs": target.get("overs"),
-                        "over": over_number,
-                        "ball": delivery_number,
-                        "delivery_number": (
-                            f"{over_number}.{delivery_number}"
-                            if over_number is not None
-                            else str(delivery_number)
-                        ),
-                        "batter": delivery.get("batter"),
-                        "bowler": delivery.get("bowler"),
-                        "non_striker": delivery.get("non_striker"),
-                        "batsman_runs": runs.get("batter", 0),
-                        "extra_runs": runs.get("extras", 0),
-                        "total_runs": runs.get("total", 0),
-                        "non_boundary": int(bool(runs.get("non_boundary", False))),
-                        "extras_type": _join_values(extras_present),
-                        "byes": extras.get("byes", 0),
-                        "legbyes": extras.get("legbyes", 0),
-                        "noballs": extras.get("noballs", 0),
-                        "penalty": extras.get("penalty", 0),
-                        "wides": extras.get("wides", 0),
-                        **wicket_fields,
-                    }
-                )
-
-    return delivery_records
 
 
 def parse_json_file(
@@ -359,6 +173,13 @@ def parse_json_file(
     reference_data = parse_reference(
         match_data,
         match_id=match_id,
+    )
+    match_record.update(
+        _squad_fields(
+            reference_data,
+            match_record.get("team1"),
+            match_record.get("team2"),
+        )
     )
 
     return match_record, delivery_records
