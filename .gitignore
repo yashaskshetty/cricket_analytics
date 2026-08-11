@@ -1,0 +1,47 @@
+# ── Python ──────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# ── Virtual environments ───────────────────────────────
+.venv/
+.venv-wsl/
+.venv.broken-*/
+venv/
+env/
+
+# ── Streamlit ───────────────────────────────────────────
+.streamlit/secrets.toml
+
+# ── Credentials / secrets ───────────────────────────────
+.env
+.env.*
+*.pem
+*.key
+credentials.json
+secrets.toml
+
+# ── Raw & intermediate data (regenerate via the pipeline) ─
+# data/raw/json/*.json      -> ~2,500 Cricsheet source files (~97MB)
+# data/interim/*.csv        -> parser output, rebuilt by src/json_parser.py
+# Processed analytics-ready CSVs in data/processed/ ARE committed
+# so the dashboard runs immediately after cloning without rerunning
+# the full ingest pipeline.
+data/raw/json/
+data/interim/
+
+# ── Generated / temporary artifacts ─────────────────────
+structure.txt
+*.log
+.ipynb_checkpoints/
+.DS_Store
+Thumbs.db
+
+# ── OS / editor ─────────────────────────────────────────
+.vscode/
+.idea/
+*.swp
