@@ -70,6 +70,7 @@ DELIVERY_COLUMNS = [
     "match_id",
     "inning",
     "batting_team",
+    "bowling_team",
     "over",
     "ball",
     "batter",

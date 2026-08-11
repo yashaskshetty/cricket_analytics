@@ -22,6 +22,7 @@ def parse_delivery(
     match_id: str,
     innings_number: int,
     batting_team: str,
+    bowling_team: str | None,
     over_number: int,
     ball_number: int,
 ) -> Dict[str, Any]:
@@ -137,6 +138,7 @@ def parse_delivery(
         "inning": innings_number,
 
         "batting_team": batting_team,
+        "bowling_team": bowling_team,
 
         "over": over_number,
 
@@ -181,6 +183,7 @@ def parse_over(
     match_id: str,
     innings_number: int,
     batting_team: str,
+    bowling_team: str | None,
 ) -> List[Dict[str, Any]]:
     """
     Parse all deliveries from one over.
@@ -198,6 +201,7 @@ def parse_over(
             match_id=match_id,
             innings_number=innings_number,
             batting_team=batting_team,
+            bowling_team=bowling_team,
             over_number=over_number,
             ball_number=ball_number,
         )
@@ -212,11 +216,19 @@ def parse_innings(
     *,
     match_id: str,
     innings_number: int,
+    teams: List[str] | None = None,
 ) -> List[Dict[str, Any]]:
     """
     Parse one innings.
+
+    ``teams`` is the match's full team list (from info.teams); the bowling
+    side is derived as whichever of the two teams is not batting.
     """
     batting_team = innings_data.get("team")
+    bowling_team = next(
+        (team for team in (teams or []) if team != batting_team),
+        None,
+    )
 
     overs = innings_data.get("overs", [])
 
@@ -229,6 +241,7 @@ def parse_innings(
             match_id=match_id,
             innings_number=innings_number,
             batting_team=batting_team,
+            bowling_team=bowling_team,
         )
 
         parsed_innings.extend(parsed_over)
@@ -250,6 +263,7 @@ def parse_deliveries(
         Flattened delivery records.
     """
     innings_list = match_data.get("innings", [])
+    teams = match_data.get("info", {}).get("teams", [])
 
     parsed_match: List[Dict[str, Any]] = []
 
@@ -259,6 +273,7 @@ def parse_deliveries(
             innings_data=innings,
             match_id=match_id,
             innings_number=innings_number,
+            teams=teams,
         )
 
         parsed_match.extend(parsed_innings)
