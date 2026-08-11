@@ -131,3 +131,50 @@ class TestWinProbabilityFeatures:
         if model["trained"]:
             result = pred.predict_match_win_probability(model["weights"], matches, "A", "Unknown Team")
             assert result is None
+
+
+class TestBatterSimilarity:
+    def _batter_rows(self, batter, singles, dots, twos, fours, sixes, match_id):
+        rows = []
+        for count, runs, extra in [(singles, 1, {}), (dots, 0, {"is_dot_ball": 1}),
+                                    (twos, 2, {}), (fours, 4, {"is_four": 1}), (sixes, 6, {"is_six": 1})]:
+            for _ in range(count):
+                row = {"match_id": match_id, "inning": 1, "over": 0, "ball": len(rows) + 1,
+                       "batting_team": "A", "bowling_team": "B", "batter": batter, "bowler": "X",
+                       "batter_runs": runs, **extra}
+                rows.append(row)
+        rows[-1] = {**rows[-1], "is_wicket": 1, "dismissal_kind": "bowled", "player_out": batter}
+        return rows
+
+    @pytest.fixture
+    def three_batter_pool(self, deliveries_factory):
+        # Anchor and AnchorTwin: both slow, singles-heavy accumulators.
+        # Basher: fast, boundary-heavy -- should be far from both anchors.
+        rows = (
+            self._batter_rows("Anchor", singles=150, dots=30, twos=20, fours=0, sixes=0, match_id=1)
+            + self._batter_rows("AnchorTwin", singles=145, dots=35, twos=20, fours=0, sixes=0, match_id=2)
+            + self._batter_rows("Basher", singles=40, dots=100, twos=0, fours=40, sixes=20, match_id=3)
+        )
+        return deliveries_factory(rows)
+
+    def test_similar_players_grouped_by_actual_playing_style(self, three_batter_pool):
+        result = pred.find_similar_batters(three_batter_pool, "Anchor", n=2, min_balls=100)
+        assert result is not None
+        names_by_distance = [p["player"] for p in result["similar_players"]]
+        assert names_by_distance[0] == "AnchorTwin"  # nearest neighbor is the other accumulator, not the basher
+
+    def test_distance_is_symmetric_direction_agnostic(self, three_batter_pool):
+        from_anchor = pred.find_similar_batters(three_batter_pool, "Anchor", n=1, min_balls=100)
+        from_twin = pred.find_similar_batters(three_batter_pool, "AnchorTwin", n=1, min_balls=100)
+        assert from_anchor["similar_players"][0]["player"] == "AnchorTwin"
+        assert from_twin["similar_players"][0]["player"] == "Anchor"
+
+    def test_unqualified_player_returns_none(self, three_batter_pool):
+        assert pred.find_similar_batters(three_batter_pool, "Anchor", min_balls=10_000) is None
+
+    def test_unknown_player_returns_none(self, three_batter_pool):
+        assert pred.find_similar_batters(three_batter_pool, "Nobody", min_balls=100) is None
+
+    def test_never_recommends_the_player_to_themselves(self, three_batter_pool):
+        result = pred.find_similar_batters(three_batter_pool, "Anchor", n=5, min_balls=100)
+        assert "Anchor" not in [p["player"] for p in result["similar_players"]]

@@ -276,3 +276,47 @@ class TestConversationalContext:
         # referring to some player, since none was ever mentioned.
         result = qr.answer_query("what about strike rate?", matches=toy_matches, deliveries=toy_deliveries)
         assert result["query_type"] != "player_stat"
+
+
+class TestSimilarPlayers:
+    @pytest.fixture
+    def similarity_pool(self, deliveries_factory):
+        def rows_for(batter, singles, dots, fours, match_id):
+            rows = []
+            for _ in range(singles):
+                rows.append({"match_id": match_id, "inning": 1, "over": 0, "ball": len(rows) + 1,
+                            "batting_team": "A", "bowling_team": "B", "batter": batter, "bowler": "X", "batter_runs": 1})
+            for _ in range(dots):
+                rows.append({"match_id": match_id, "inning": 1, "over": 0, "ball": len(rows) + 1,
+                            "batting_team": "A", "bowling_team": "B", "batter": batter, "bowler": "X",
+                            "batter_runs": 0, "is_dot_ball": 1})
+            for _ in range(fours):
+                rows.append({"match_id": match_id, "inning": 1, "over": 0, "ball": len(rows) + 1,
+                            "batting_team": "A", "bowling_team": "B", "batter": batter, "bowler": "X",
+                            "batter_runs": 4, "is_four": 1})
+            rows[-1] = {**rows[-1], "is_wicket": 1, "dismissal_kind": "bowled", "player_out": batter}
+            return rows
+
+        rows = (
+            rows_for("Anchor", singles=180, dots=40, fours=0, match_id=1)
+            + rows_for("AnchorTwin", singles=175, dots=45, fours=0, match_id=2)
+            + rows_for("Basher", singles=60, dots=120, fours=60, match_id=3)
+        )
+        return deliveries_factory(rows)
+
+    def test_similarity_query_routes_correctly(self, similarity_pool, toy_matches):
+        result = qr.answer_query("players similar to Anchor", matches=toy_matches, deliveries=similarity_pool)
+        assert result["query_type"] == "similar_players"
+        assert result["data"][0]["player"] == "AnchorTwin"
+
+    def test_unqualified_player_is_honest(self, similarity_pool, toy_matches, deliveries_factory):
+        # min_balls defaults to 200 for an unscoped query -- this
+        # deliberately-small batter never reaches it.
+        tiny = deliveries_factory([
+            {"match_id": 9, "inning": 1, "over": 0, "ball": 1, "batting_team": "A", "bowling_team": "B",
+             "batter": "TinySample", "bowler": "X", "batter_runs": 1}
+        ])
+        deliveries = pd.concat([similarity_pool, tiny], ignore_index=True)
+        result = qr.answer_query("similar to TinySample", matches=toy_matches, deliveries=deliveries)
+        assert result["matched"] is False
+        assert result["query_type"] == "similar_players"

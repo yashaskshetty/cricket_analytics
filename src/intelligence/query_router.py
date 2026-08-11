@@ -78,6 +78,8 @@ PHASE_KEYWORDS: dict[str, str] = {
     "middle over": "Middle Overs",
 }
 
+SIMILARITY_KEYWORDS = ("similar to", "players like", "batsman like", "batter like", "comparable to", "similar players")
+
 BOWLER_TYPE_KEYWORDS = (
     "bowler type", "bowling type", "against spin", "against pace", "against left-arm",
     "against right-arm", "left-arm", "right-arm", "off spin", "off-spin", "leg spin",
@@ -99,6 +101,7 @@ EXAMPLE_QUERIES = [
     "best batsman in 2024",
     "win probability Mumbai Indians vs Chennai Super Kings",
     "recent form of V Kohli",
+    "players similar to V Kohli",
 ]
 
 
@@ -346,6 +349,20 @@ def answer_query(
             f"{matchup['bowler']}'s figures in this matchup: {bo['wickets']} wkt(s), economy {bo['economy']}."
         )
         return _result("head_to_head", answer, matchup, context=_remember(matchup["batter"]))
+
+    # -- Similar players: unsupervised nearest-neighbor over career batting features --
+    if found_players and any(k in ql for k in SIMILARITY_KEYWORDS):
+        player = found_players[0]
+        similarity = prediction.find_similar_batters(deliveries, player, n=n)
+        if similarity is None:
+            answer = f"{player} doesn't meet the qualification threshold for a similarity comparison in this view."
+            return _result("similar_players", answer, None, matched=False, context=_remember(player))
+        names = ", ".join(p["player"] for p in similarity["similar_players"])
+        answer = (
+            f"Batters with the most similar career profile to {player} (by average, strike rate, boundary %, "
+            f"dot ball %, standardized against {similarity['qualified_pool']} qualified batters): {names}."
+        )
+        return _result("similar_players", answer, similarity["similar_players"], context=_remember(player))
 
     # -- Bowler-type matchup: how does one batter fare against a bowling category --
     if found_players and any(k in ql for k in BOWLER_TYPE_KEYWORDS):
