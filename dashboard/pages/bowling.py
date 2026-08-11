@@ -17,6 +17,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 import plotly.express as px
+import plotly.graph_objects as go
 import streamlit as st
 
 from utils.data_loader import load_data
@@ -30,12 +31,13 @@ from src.visualizations.theme import (
     SUCCESS,
     WARNING,
     TEXT_MUTED,
+    TEXT_SECONDARY,
     BORDER,
     SURFACE,
     PALETTE,
 )
 from src.visualizations.cards import metric_card, hero_banner
-from src.visualizations.layouts import section_header, spacer, empty_state, page_footer
+from src.visualizations.layouts import section_header, spacer, empty_state, page_footer, sidebar_masthead
 from src.visualizations.tables import format_number, format_percent, render_table
 
 PHASE_MIN_BALLS = 36  # ~6 overs -- lower qualification bar for a single-phase leaderboard
@@ -59,20 +61,7 @@ if matches_raw.empty or deliveries_raw.empty:
 # ──────────────────────────────────────────────────────────────
 
 with st.sidebar:
-    st.markdown(
-        f"""
-        <div style="text-align:center; padding: 10px 0 20px 0; border-bottom: 1px solid {BORDER}; margin-bottom: 18px;">
-            <p style="font-size:20px; font-weight:800; color:#FFFFFF; margin:0;
-            background: linear-gradient(90deg, #FFFFFF 0%, {PRIMARY} 100%);
-            -webkit-background-clip: text; -webkit-text-fill-color: transparent;">
-            🎳 Bowling Analytics</p>
-            <p style="font-size:10px; color:{TEXT_MUTED}; margin:4px 0 0 0;
-            letter-spacing:0.1em; text-transform:uppercase; font-weight:600;">
-            League Bowling Intelligence</p>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
+    sidebar_masthead("Bowling Intelligence")
 
     season_list = ["All Seasons"] + sorted(int(s) for s in matches_raw["season"].dropna().unique())
     selected_season = st.selectbox("Season", season_list, key="bowl_season")
@@ -116,7 +105,12 @@ leaderboard = pa.bowling_leaderboard(deliveries, min_balls=min_overs * 6)
 # Hero + KPI Strip
 # ──────────────────────────────────────────────────────────────
 
-hero_banner("Bowling Analytics", "IPL Bowling Intelligence · Ball-by-Ball Ranking Engine", "Bowling")
+hero_banner(
+    eyebrow="Bowling Intelligence",
+    title="Who controls the game, and who just takes wickets.",
+    subtitle="League-wide bowling leaderboards, phase-by-phase heatmaps, and a quadrant view of economy vs average — not just a ranked list.",
+    tag="Bowling",
+)
 
 if leaderboard.empty:
     st.warning(
@@ -169,6 +163,79 @@ fig = px.bar(
 fig.update_traces(textposition="outside")
 fig.update_layout(height=450)
 st.plotly_chart(apply_chart_theme(fig), use_container_width=True)
+
+spacer()
+
+# ──────────────────────────────────────────────────────────────
+# Phase Heatmap — how the top bowlers control the innings
+# ──────────────────────────────────────────────────────────────
+
+section_header("Phase Heatmap", "Economy by match phase, top qualified bowlers", "🔥")
+top_for_heatmap = leaderboard.nlargest(12, "wickets")["player"].tolist()
+heat_source = deliveries[deliveries["bowler"].isin(top_for_heatmap) & deliveries["phase"].notna()]
+if heat_source.empty:
+    empty_state("Not enough phase-tagged data to build a heatmap.")
+else:
+    heat_agg = heat_source.assign(
+        _runs_conceded=heat_source["total_runs"] - heat_source["byes"] - heat_source["legbyes"]
+    ).groupby(["bowler", "phase"], as_index=False).agg(
+        runs=("_runs_conceded", "sum"), balls=("is_legal_delivery", "sum")
+    )
+    heat_agg = heat_agg[heat_agg["balls"] > 0]
+    heat_agg["economy"] = (heat_agg["runs"] * 6 / heat_agg["balls"]).round(2)
+    pivot = heat_agg.pivot(index="bowler", columns="phase", values="economy")
+    pivot = pivot.reindex(columns=pa.PHASE_ORDER)
+    pivot = pivot.reindex(list(reversed(top_for_heatmap)))
+
+    fig = go.Figure(
+        go.Heatmap(
+            z=pivot.values,
+            x=pivot.columns,
+            y=pivot.index,
+            colorscale=[[0, ACCENT], [0.5, SURFACE], [1, WARNING]],
+            text=pivot.values,
+            texttemplate="%{text}",
+            textfont=dict(size=11, color="#FFFFFF"),
+            hovertemplate="<b>%{y}</b><br>%{x}: <b>%{z} econ</b><extra></extra>",
+            colorbar=dict(title="Econ", thickness=14),
+        )
+    )
+    fig.update_layout(height=440, xaxis=dict(side="top"))
+    st.plotly_chart(apply_chart_theme(fig), use_container_width=True)
+    st.caption("Lower (green) is better — fewer runs conceded per over in that phase.")
+
+spacer()
+
+# ──────────────────────────────────────────────────────────────
+# Bowling Quadrant — economy vs average, not a bar chart
+# ──────────────────────────────────────────────────────────────
+
+section_header("Bowling Quadrant", "Economy vs average — control and strike power together", "🧭")
+quad_df = leaderboard.dropna(subset=["economy", "bowling_average"])
+if quad_df.empty:
+    empty_state("Not enough qualified bowlers to plot a quadrant.")
+else:
+    med_econ = quad_df["economy"].median()
+    med_avg = quad_df["bowling_average"].median()
+    fig = px.scatter(
+        quad_df, x="economy", y="bowling_average", size="wickets", color="dot_ball_pct",
+        hover_name="player", color_continuous_scale=[[0, SECONDARY], [1, ACCENT]],
+        labels={"economy": "Economy", "bowling_average": "Bowling Average", "dot_ball_pct": "Dot Ball %"},
+        size_max=34,
+    )
+    fig.add_vline(x=med_econ, line_dash="dot", line_color=BORDER)
+    fig.add_hline(y=med_avg, line_dash="dot", line_color=BORDER)
+    for x_pos, y_pos, label, anchor in [
+        (0.02, 0.02, "ELITE", "left"), (0.02, 0.98, "CONTAINING", "left"),
+        (0.98, 0.02, "STRIKE BOWLER", "right"), (0.98, 0.98, "UNDER PRESSURE", "right"),
+    ]:
+        fig.add_annotation(
+            x=x_pos, y=y_pos, xref="paper", yref="paper", text=label, showarrow=False,
+            font=dict(size=10, color=TEXT_SECONDARY), xanchor=anchor,
+        )
+    fig.update_layout(height=480)
+    st.plotly_chart(apply_chart_theme(fig), use_container_width=True)
+    st.caption("Bubble size = wickets taken. Dotted lines mark the median economy and average among qualified bowlers.")
 
 spacer()
 

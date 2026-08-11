@@ -17,6 +17,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 import plotly.express as px
+import plotly.graph_objects as go
 import streamlit as st
 
 from utils.data_loader import load_data
@@ -28,10 +29,12 @@ from src.visualizations.theme import (
     SECONDARY,
     ACCENT,
     TEXT_MUTED,
+    TEXT_SECONDARY,
     BORDER,
+    SURFACE,
 )
 from src.visualizations.cards import metric_card, hero_banner
-from src.visualizations.layouts import section_header, spacer, empty_state, page_footer
+from src.visualizations.layouts import section_header, spacer, empty_state, page_footer, sidebar_masthead
 from src.visualizations.tables import format_number, format_percent, render_table
 
 PHASE_MIN_BALLS = 60  # lower qualification bar for a single-phase leaderboard
@@ -55,20 +58,7 @@ if matches_raw.empty or deliveries_raw.empty:
 # ──────────────────────────────────────────────────────────────
 
 with st.sidebar:
-    st.markdown(
-        f"""
-        <div style="text-align:center; padding: 10px 0 20px 0; border-bottom: 1px solid {BORDER}; margin-bottom: 18px;">
-            <p style="font-size:20px; font-weight:800; color:#FFFFFF; margin:0;
-            background: linear-gradient(90deg, #FFFFFF 0%, {PRIMARY} 100%);
-            -webkit-background-clip: text; -webkit-text-fill-color: transparent;">
-            🏏 Batting Analytics</p>
-            <p style="font-size:10px; color:{TEXT_MUTED}; margin:4px 0 0 0;
-            letter-spacing:0.1em; text-transform:uppercase; font-weight:600;">
-            League Batting Intelligence</p>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
+    sidebar_masthead("Batting Intelligence")
 
     season_list = ["All Seasons"] + sorted(int(s) for s in matches_raw["season"].dropna().unique())
     selected_season = st.selectbox("Season", season_list, key="bat_season")
@@ -112,7 +102,12 @@ leaderboard = pa.batting_leaderboard(deliveries, min_balls=min_balls)
 # Hero + KPI Strip
 # ──────────────────────────────────────────────────────────────
 
-hero_banner("Batting Analytics", "IPL Batting Intelligence · Ball-by-Ball Ranking Engine", "Batting")
+hero_banner(
+    eyebrow="Batting Intelligence",
+    title="Where the runs come from, and who's actually elite.",
+    subtitle="League-wide batting leaderboards, phase-by-phase heatmaps, and a quadrant view of average vs strike rate — not just a ranked list.",
+    tag="Batting",
+)
 
 if leaderboard.empty:
     st.warning(
@@ -169,6 +164,76 @@ st.plotly_chart(apply_chart_theme(fig), use_container_width=True)
 spacer()
 
 # ──────────────────────────────────────────────────────────────
+# Phase Heatmap — how the top batters score across the innings
+# ──────────────────────────────────────────────────────────────
+
+section_header("Phase Heatmap", "Strike rate by match phase, top qualified batters", "🔥")
+top_for_heatmap = leaderboard.nlargest(12, "runs")["player"].tolist()
+heat_source = deliveries[deliveries["batter"].isin(top_for_heatmap) & deliveries["phase"].notna()]
+if heat_source.empty:
+    empty_state("Not enough phase-tagged data to build a heatmap.")
+else:
+    heat_agg = heat_source.groupby(["batter", "phase"], as_index=False).agg(
+        runs=("batter_runs", "sum"), balls=("is_legal_delivery", "sum")
+    )
+    heat_agg = heat_agg[heat_agg["balls"] > 0]
+    heat_agg["strike_rate"] = (heat_agg["runs"] * 100 / heat_agg["balls"]).round(1)
+    pivot = heat_agg.pivot(index="batter", columns="phase", values="strike_rate")
+    pivot = pivot.reindex(columns=pa.PHASE_ORDER)
+    pivot = pivot.reindex(list(reversed(top_for_heatmap)))
+
+    fig = go.Figure(
+        go.Heatmap(
+            z=pivot.values,
+            x=pivot.columns,
+            y=pivot.index,
+            colorscale=[[0, SURFACE], [0.5, SECONDARY], [1, PRIMARY]],
+            text=pivot.values,
+            texttemplate="%{text}",
+            textfont=dict(size=11, color="#FFFFFF"),
+            hovertemplate="<b>%{y}</b><br>%{x}: <b>%{z} SR</b><extra></extra>",
+            colorbar=dict(title="SR", thickness=14),
+        )
+    )
+    fig.update_layout(height=440, xaxis=dict(side="top"))
+    st.plotly_chart(apply_chart_theme(fig), use_container_width=True)
+
+spacer()
+
+# ──────────────────────────────────────────────────────────────
+# Batting Quadrant — average vs strike rate, not a bar chart
+# ──────────────────────────────────────────────────────────────
+
+section_header("Batting Quadrant", "Average vs strike rate — who's elite, not just prolific", "🧭")
+quad_df = leaderboard.dropna(subset=["average", "strike_rate"])
+if quad_df.empty:
+    empty_state("Not enough qualified batters to plot a quadrant.")
+else:
+    med_avg = quad_df["average"].median()
+    med_sr = quad_df["strike_rate"].median()
+    fig = px.scatter(
+        quad_df, x="strike_rate", y="average", size="runs", color="boundary_pct",
+        hover_name="player", color_continuous_scale=[[0, SECONDARY], [1, PRIMARY]],
+        labels={"strike_rate": "Strike Rate", "average": "Average", "boundary_pct": "Boundary %"},
+        size_max=34,
+    )
+    fig.add_vline(x=med_sr, line_dash="dot", line_color=BORDER)
+    fig.add_hline(y=med_avg, line_dash="dot", line_color=BORDER)
+    for x_pos, y_pos, label, anchor in [
+        (0.98, 0.98, "ELITE", "right"), (0.02, 0.98, "ANCHOR", "left"),
+        (0.98, 0.02, "AGGRESSIVE", "right"), (0.02, 0.02, "BUILDING", "left"),
+    ]:
+        fig.add_annotation(
+            x=x_pos, y=y_pos, xref="paper", yref="paper", text=label, showarrow=False,
+            font=dict(size=10, color=TEXT_SECONDARY), xanchor=anchor,
+        )
+    fig.update_layout(height=480)
+    st.plotly_chart(apply_chart_theme(fig), use_container_width=True)
+    st.caption("Bubble size = runs scored. Dotted lines mark the median average and strike rate among qualified batters.")
+
+spacer()
+
+# ──────────────────────────────────────────────────────────────
 # Efficiency & Impact
 # ──────────────────────────────────────────────────────────────
 
@@ -183,7 +248,7 @@ with col1:
         top_avg = qualified_avg.nlargest(15, "average").sort_values("average", ascending=True)
         fig = px.bar(
             top_avg, x="average", y="player", orientation="h", color="strike_rate", text="average",
-            color_continuous_scale="Plasma", title="Highest Batting Average",
+            color_continuous_scale=[[0, SECONDARY], [1, PRIMARY]], title="Highest Batting Average",
             labels={"player": "", "average": "Average"},
         )
         fig.update_traces(textposition="outside")
@@ -198,7 +263,7 @@ with col2:
         top_sr = qualified_sr.nlargest(15, "strike_rate").sort_values("strike_rate", ascending=True)
         fig = px.bar(
             top_sr, x="strike_rate", y="player", orientation="h", color="runs", text="strike_rate",
-            color_continuous_scale="Magma", title="Best Strike Rates",
+            color_continuous_scale=[[0, ACCENT], [1, PRIMARY]], title="Best Strike Rates",
             labels={"player": "", "strike_rate": "Strike Rate", "runs": "Runs"},
         )
         fig.update_traces(textposition="outside")
@@ -311,7 +376,7 @@ else:
     top_dot = qualified_dot.nsmallest(15, "dot_ball_pct").sort_values("dot_ball_pct", ascending=False)
     fig = px.bar(
         top_dot, x="dot_ball_pct", y="player", orientation="h", color="strike_rate", text="dot_ball_pct",
-        color_continuous_scale="Teal", title=f"Lowest Dot Ball % (Min {min_balls} Balls Faced)",
+        color_continuous_scale=[[0, ACCENT], [1, SECONDARY]], title=f"Lowest Dot Ball % (Min {min_balls} Balls Faced)",
         labels={"player": "", "dot_ball_pct": "Dot Ball %"},
     )
     fig.update_traces(textposition="outside")
