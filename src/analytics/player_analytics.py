@@ -48,7 +48,7 @@ def _safe_div(numerator: float, denominator: float, ndigits: int = 2) -> float |
     return round(float(numerator) / float(denominator), ndigits)
 
 
-def _bowler_wickets_mask(deliveries: pd.DataFrame) -> pd.Series:
+def bowler_wickets_mask(deliveries: pd.DataFrame) -> pd.Series:
     """True where a delivery produced a wicket creditable to the bowler."""
     if deliveries.empty:
         return pd.Series(dtype=bool)
@@ -181,7 +181,7 @@ def bowling_summary(deliveries: pd.DataFrame, player: str) -> dict[str, Any]:
     matches = int(bowl["match_id"].nunique())
     balls = int(bowl["is_legal_delivery"].sum())
     runs_conceded = int((bowl["total_runs"] - bowl["byes"] - bowl["legbyes"]).sum())
-    wicket_mask = _bowler_wickets_mask(bowl)
+    wicket_mask = bowler_wickets_mask(bowl)
     wickets = int(wicket_mask.sum())
     dot_balls = int(((bowl["is_dot_ball"] == 1) & (bowl["is_legal_delivery"] == 1)).sum())
 
@@ -367,7 +367,7 @@ def bowling_phase_split(deliveries: pd.DataFrame, player: str) -> pd.DataFrame:
         )
 
     bowl = bowl.assign(
-        _wicket=_bowler_wickets_mask(bowl).astype(int),
+        _wicket=bowler_wickets_mask(bowl).astype(int),
         _runs_conceded=bowl["total_runs"] - bowl["byes"] - bowl["legbyes"],
     )
     grouped = (
@@ -429,7 +429,7 @@ def bowling_season_trend(
         return pd.DataFrame(columns=["season", "wickets", "balls", "economy"])
 
     bowl = bowl.assign(
-        _wicket=_bowler_wickets_mask(bowl).astype(int),
+        _wicket=bowler_wickets_mask(bowl).astype(int),
         _runs_conceded=bowl["total_runs"] - bowl["byes"] - bowl["legbyes"],
     )
     merged = bowl.merge(matches[["match_id", "season"]], on="match_id", how="left")
@@ -494,7 +494,7 @@ def bowling_match_log(
         )
 
     bowl = bowl.assign(
-        _wicket=_bowler_wickets_mask(bowl).astype(int),
+        _wicket=bowler_wickets_mask(bowl).astype(int),
         _runs_conceded=bowl["total_runs"] - bowl["byes"] - bowl["legbyes"],
     )
     grouped = (
@@ -556,7 +556,7 @@ def batting_leaderboard(deliveries: pd.DataFrame, min_balls: int = 200) -> pd.Da
 def bowling_leaderboard(deliveries: pd.DataFrame, min_balls: int = 120) -> pd.DataFrame:
     """League-wide bowling leaderboard, qualified by a minimum balls-bowled threshold."""
     working = deliveries.assign(
-        _wicket=_bowler_wickets_mask(deliveries).astype(int),
+        _wicket=bowler_wickets_mask(deliveries).astype(int),
         _runs_conceded=deliveries["total_runs"] - deliveries["byes"] - deliveries["legbyes"],
     )
     grouped = (
