@@ -11,6 +11,7 @@ from src.visualizations.theme import (
     apply_chart_theme, inject_css
 )
 from src.visualizations.cards import hero_banner, metric_card, insight_card
+from src.analytics import match_analytics as ma
 from utils.data_loader import load_data
 
 st.set_page_config(page_title="Match Analytics - CPIS", layout="wide", initial_sidebar_state="expanded")
@@ -82,19 +83,14 @@ inn2_data = get_innings_data(2)
 inn1_team = inn1_data['batting_team'].iloc[0] if not inn1_data.empty else (team1 if not pd.isna(team1) else "Team 1")
 inn2_team = inn2_data['batting_team'].iloc[0] if not inn2_data.empty else (team2 if not pd.isna(team2) else "Team 2")
 
-def get_innings_summary(df, team_name):
-    if df.empty:
-        return team_name, 0, 0, 0.0
-    runs = int(df['total_runs'].sum())
-    
-    wickets = int(df['is_wicket'].sum()) if 'is_wicket' in df.columns else 0
-    legal_deliveries = len(df[df['is_legal_delivery'] == 1]) if 'is_legal_delivery' in df.columns else len(df[df['is_extra'] == 0]) if 'is_extra' in df.columns else len(df)
-    overs = legal_deliveries / 6.0
-    rr = round(runs / overs, 2) if overs > 0 else 0.0
-    return team_name, runs, wickets, rr
-
-t1_name, t1_runs, t1_wickets, t1_rr = get_innings_summary(inn1_data, inn1_team)
-t2_name, t2_runs, t2_wickets, t2_rr = get_innings_summary(inn2_data, inn2_team)
+inn1_summary = ma.innings_summary(inn1_data, inn1_team)
+inn2_summary = ma.innings_summary(inn2_data, inn2_team)
+t1_name, t1_runs, t1_wickets, t1_rr = (
+    inn1_summary["team"], inn1_summary["runs"], inn1_summary["wickets"], inn1_summary["run_rate"] or 0.0
+)
+t2_name, t2_runs, t2_wickets, t2_rr = (
+    inn2_summary["team"], inn2_summary["runs"], inn2_summary["wickets"], inn2_summary["run_rate"] or 0.0
+)
 
 # Scorecard KPIs
 col1, col2, col3, col4 = st.columns(4)
@@ -201,27 +197,12 @@ col_bat, col_bowl = st.columns(2)
 
 with col_bat:
     st.markdown("**Top Batters**")
-    if 'is_legal_delivery' in match_deliveries.columns:
-        batting_data = match_deliveries.groupby(['inning', 'batter']).agg(
-            runs=('batter_runs', 'sum'),
-            balls=('is_legal_delivery', 'sum'),
-            fours=('is_four', 'sum') if 'is_four' in match_deliveries.columns else ('batter_runs', lambda x: (x==4).sum()),
-            sixes=('is_six', 'sum') if 'is_six' in match_deliveries.columns else ('batter_runs', lambda x: (x==6).sum())
-        ).reset_index()
-    else:
-        batting_data = match_deliveries.groupby(['inning', 'batter']).agg(
-            runs=('batter_runs', 'sum'),
-            balls=('batter', 'count'),
-            fours=('batter_runs', lambda x: (x==4).sum()),
-            sixes=('batter_runs', lambda x: (x==6).sum())
-        ).reset_index()
-        
-    batting_data['SR'] = (batting_data['runs'] / batting_data['balls'] * 100).fillna(0).round(1)
+    batting_data = ma.batting_performances(match_deliveries)
     top_batters = batting_data.sort_values('runs', ascending=False).head(8)
-    
+
     if not top_batters.empty:
         fig_bat = px.bar(top_batters, x='runs', y='batter', orientation='h',
-                         hover_data=['balls', 'fours', 'sixes', 'SR'],
+                         hover_data=['balls', 'fours', 'sixes', 'strike_rate'],
                          color='inning', color_continuous_scale=[PALETTE[0], PALETTE[1]])
         fig_bat.update_layout(yaxis={'categoryorder':'total ascending'})
         apply_chart_theme(fig_bat)
@@ -229,24 +210,9 @@ with col_bat:
 
 with col_bowl:
     st.markdown("**Top Bowlers**")
-    if 'is_legal_delivery' in match_deliveries.columns:
-        bowling_data = match_deliveries.groupby(['inning', 'bowler']).agg(
-            wickets=('is_wicket', 'sum'),
-            runs_conceded=('total_runs', 'sum'),
-            balls=('is_legal_delivery', 'sum')
-        ).reset_index()
-    else:
-         bowling_data = match_deliveries.groupby(['inning', 'bowler']).agg(
-            wickets=('is_wicket', 'sum'),
-            runs_conceded=('total_runs', 'sum'),
-            balls=('bowler', 'count')
-        ).reset_index()
-        
-    bowling_data['overs'] = (bowling_data['balls'] // 6) + (bowling_data['balls'] % 6) / 10
-    bowling_data['economy'] = (bowling_data['runs_conceded'] / (bowling_data['balls'] / 6)).fillna(0).round(1)
-    
+    bowling_data = ma.bowling_performances(match_deliveries)
     top_bowlers = bowling_data.sort_values(['wickets', 'economy'], ascending=[False, True]).head(8)
-    
+
     if not top_bowlers.empty:
         fig_bowl = px.bar(top_bowlers, x='wickets', y='bowler', orientation='h',
                           hover_data=['overs', 'runs_conceded', 'economy'],
