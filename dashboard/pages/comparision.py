@@ -27,8 +27,8 @@ from src.analytics import team_analytics as ta
 from src.visualizations.theme import (
     inject_css, apply_chart_theme, PRIMARY, SECONDARY, ACCENT, TEXT_MUTED, BORDER,
 )
-from src.visualizations.cards import hero_banner, insight_card
-from src.visualizations.layouts import section_header, spacer, empty_state, page_footer
+from src.visualizations.cards import hero_banner, insight_card, comparison_row
+from src.visualizations.layouts import section_header, spacer, empty_state, page_footer, sidebar_masthead
 from src.visualizations.tables import format_number, format_percent
 
 COMPARISON_COLORS = [PRIMARY, ACCENT, SECONDARY, "#F59E0B"]
@@ -47,20 +47,7 @@ if matches_raw.empty or deliveries_raw.empty:
     st.stop()
 
 with st.sidebar:
-    st.markdown(
-        f"""
-        <div style="text-align:center; padding: 10px 0 20px 0; border-bottom: 1px solid {BORDER}; margin-bottom: 18px;">
-            <p style="font-size:20px; font-weight:800; color:#FFFFFF; margin:0;
-            background: linear-gradient(90deg, #FFFFFF 0%, {PRIMARY} 100%);
-            -webkit-background-clip: text; -webkit-text-fill-color: transparent;">
-            ⚖️ Comparison</p>
-            <p style="font-size:10px; color:{TEXT_MUTED}; margin:4px 0 0 0;
-            letter-spacing:0.1em; text-transform:uppercase; font-weight:600;">
-            Head-to-Head Intelligence</p>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
+    sidebar_masthead("Comparison")
 
     mode = st.radio("Comparison Mode", ["Player vs Player", "Team vs Team"], key="cmp_mode")
 
@@ -88,9 +75,10 @@ if mode == "Player vs Player":
         )
 
     hero_banner(
-        "Player Comparison",
-        f"Comparing {', '.join(selected_players)}" if selected_players else "Select players to compare",
-        "Comparison",
+        eyebrow="Player Comparison",
+        title=" vs ".join(selected_players) if selected_players else "Select players to compare",
+        subtitle="Head-to-head career statistics, visualized directly -- not a table to cross-reference.",
+        tag="Comparison",
     )
 
     if len(selected_players) < MIN_PLAYERS:
@@ -104,41 +92,49 @@ if mode == "Player vs Player":
         st.warning("None of the selected players have data under the current filters.")
         st.stop()
 
-    # ── Comparison Table ──────────────────────────────────────
+    # ── Head-to-Head Vs-Bars ───────────────────────────────────
     section_header("Career Statistics", f"Season View: {selected_season}", "📊")
 
     rows = [
-        ("Matches", lambda p: profiles[p]["matches"], "matches", True, 0),
-        ("Runs", lambda p: profiles[p]["batting"]["runs"], "runs", True, 0),
-        ("Batting Average", lambda p: profiles[p]["batting"]["average"], "average", True, 2),
-        ("Strike Rate", lambda p: profiles[p]["batting"]["strike_rate"], "sr", True, 2),
-        ("Balls Faced", lambda p: profiles[p]["batting"]["balls"], "balls", True, 0),
-        ("Fours", lambda p: profiles[p]["batting"]["fours"], "fours", True, 0),
-        ("Sixes", lambda p: profiles[p]["batting"]["sixes"], "sixes", True, 0),
-        ("Boundary %", lambda p: profiles[p]["batting"]["boundary_pct"], "boundary", True, 1),
-        ("Dot Ball %", lambda p: profiles[p]["batting"]["dot_ball_pct"], "dot", False, 1),
-        ("Wickets", lambda p: profiles[p]["bowling"]["wickets"], "wkts", True, 0),
-        ("Economy", lambda p: profiles[p]["bowling"]["economy"], "econ", False, 2),
-        ("Bowling Average", lambda p: profiles[p]["bowling"]["bowling_average"], "bavg", False, 2),
-        ("Best Bowling", lambda p: profiles[p]["bowling"]["best_figures"], "best", None, None),
+        ("Matches", lambda p: profiles[p]["matches"], True, 0),
+        ("Runs", lambda p: profiles[p]["batting"]["runs"], True, 0),
+        ("Batting Average", lambda p: profiles[p]["batting"]["average"], True, 2),
+        ("Strike Rate", lambda p: profiles[p]["batting"]["strike_rate"], True, 2),
+        ("Fours", lambda p: profiles[p]["batting"]["fours"], True, 0),
+        ("Sixes", lambda p: profiles[p]["batting"]["sixes"], True, 0),
+        ("Boundary %", lambda p: profiles[p]["batting"]["boundary_pct"], True, 1),
+        ("Dot Ball %", lambda p: profiles[p]["batting"]["dot_ball_pct"], False, 1),
+        ("Wickets", lambda p: profiles[p]["bowling"]["wickets"], True, 0),
+        ("Economy", lambda p: profiles[p]["bowling"]["economy"], False, 2),
+        ("Bowling Average", lambda p: profiles[p]["bowling"]["bowling_average"], False, 2),
     ]
 
-    table_data = {"Metric": [label for label, *_ in rows]}
-    for player in selected_players:
-        table_data[player] = [getter(player) for _, getter, *_ in rows]
-    comparison_df = pd.DataFrame(table_data)
-
-    display_df = comparison_df.copy()
-    for _, row in enumerate(rows):
-        label, _, _, _, ndigits = row
-        mask = display_df["Metric"] == label
+    if len(selected_players) == 2:
+        p1, p2 = selected_players
+        for label, getter, higher_better, ndigits in rows:
+            v1, v2 = getter(p1), getter(p2)
+            comparison_row(
+                label, v1, v2,
+                format_number(v1, ndigits) if v1 is not None else "N/A",
+                format_number(v2, ndigits) if v2 is not None else "N/A",
+                higher_is_better=higher_better, color_a=colors[p1], color_b=colors[p2],
+            )
+        st.caption(
+            f"Best Bowling — {p1}: {profiles[p1]['bowling']['best_figures']} · "
+            f"{p2}: {profiles[p2]['bowling']['best_figures']}. Metrics reflect the selected "
+            f"season filter, not full career totals."
+        )
+    else:
+        table_data = {"Metric": [label for label, *_ in rows] + ["Best Bowling"]}
         for player in selected_players:
-            value = display_df.loc[mask, player].iloc[0]
-            if ndigits is not None:
-                display_df.loc[mask, player] = format_number(value, ndigits)
-
-    st.dataframe(display_df, use_container_width=True, hide_index=True)
-    st.caption("Metrics reflect the selected season filter, not full career totals.")
+            table_data[player] = [
+                format_number(getter(player), ndigits) for _, getter, _, ndigits in rows
+            ] + [profiles[player]["bowling"]["best_figures"]]
+        st.dataframe(pd.DataFrame(table_data), use_container_width=True, hide_index=True)
+        st.caption(
+            "Vs-bars are available for 2-player comparisons. Metrics reflect the selected "
+            "season filter, not full career totals."
+        )
 
     spacer()
 
@@ -262,7 +258,12 @@ else:
         default_b_idx = 1 if len(teams_list) > 1 else 0
         team_b = st.selectbox("Team B", teams_list, index=default_b_idx, key="cmp_team_b")
 
-    hero_banner("Team Comparison", f"Comparing {team_a} and {team_b}", "Comparison")
+    hero_banner(
+        eyebrow="Team Comparison",
+        title=f"{team_a} vs {team_b}",
+        subtitle="Season record and head-to-head history, visualized directly.",
+        tag="Comparison",
+    )
 
     if team_a == team_b:
         st.warning("Select two different teams to compare.")
@@ -272,18 +273,21 @@ else:
     record_b = ta.team_record(matches, team_b)
 
     section_header("Season Record", f"Season View: {selected_season}", "📊")
-    rows = [
-        ("Matches Played", "matches", 0), ("Wins", "wins", 0), ("Losses", "losses", 0),
-        ("Win %", "win_pct", None), ("No Results", "no_results", 0),
-    ]
-    table = pd.DataFrame({
-        "Metric": [label for label, _, _ in rows],
-        team_a: [format_percent(record_a["win_pct"]) if key == "win_pct" else format_number(record_a[key], nd or 0)
-                 for label, key, nd in rows],
-        team_b: [format_percent(record_b["win_pct"]) if key == "win_pct" else format_number(record_b[key], nd or 0)
-                 for label, key, nd in rows],
-    })
-    st.dataframe(table, use_container_width=True, hide_index=True)
+    comparison_row("Matches Played", record_a["matches"], record_b["matches"],
+                    format_number(record_a["matches"]), format_number(record_b["matches"]),
+                    color_a=PRIMARY, color_b=ACCENT)
+    comparison_row("Wins", record_a["wins"], record_b["wins"],
+                    format_number(record_a["wins"]), format_number(record_b["wins"]),
+                    color_a=PRIMARY, color_b=ACCENT)
+    comparison_row("Losses", record_a["losses"], record_b["losses"],
+                    format_number(record_a["losses"]), format_number(record_b["losses"]),
+                    higher_is_better=False, color_a=PRIMARY, color_b=ACCENT)
+    comparison_row("Win %", record_a["win_pct"], record_b["win_pct"],
+                    format_percent(record_a["win_pct"]), format_percent(record_b["win_pct"]),
+                    color_a=PRIMARY, color_b=ACCENT)
+    comparison_row("No Results", record_a["no_results"], record_b["no_results"],
+                    format_number(record_a["no_results"]), format_number(record_b["no_results"]),
+                    higher_is_better=False, color_a=PRIMARY, color_b=ACCENT)
 
     spacer()
 
