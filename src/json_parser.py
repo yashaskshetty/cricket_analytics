@@ -8,6 +8,7 @@ from __future__ import annotations
 from parsers.match_parser import parse_match
 from parsers.delivery_parser import parse_deliveries
 from parsers.reference_parser import parse_reference
+from parsers.validator import validate_matches_schema, validate_deliveries_schema
 
 import json
 from collections.abc import Mapping
@@ -255,8 +256,25 @@ def print_parsing_summary(summary: ParsingSummary) -> None:
 
 
 def main() -> None:
-    """Parse all IPL JSON files and generate interim CSV datasets."""
+    """Parse all IPL JSON files, validate the result, and write interim CSVs."""
     matches, deliveries, summary = parse_cricsheet_directory(JSON_DIRECTORY)
+
+    match_report = validate_matches_schema(matches)
+    delivery_report = validate_deliveries_schema(deliveries, set(matches["match_id"]))
+
+    print("\nSchema Validation")
+    print("-" * 40)
+    for warning in match_report.warnings + delivery_report.warnings:
+        print(f"  WARNING: {warning}")
+    for error in match_report.errors + delivery_report.errors:
+        print(f"  ERROR: {error}")
+
+    if not (match_report.is_valid and delivery_report.is_valid):
+        raise ValueError(
+            "Parsed data failed schema validation; see errors above. "
+            "Interim CSVs were not written."
+        )
+
     save_dataframes(matches, deliveries)
     print_parsing_summary(summary)
     print(f"\nCreated: {MATCHES_OUTPUT_PATH}")
