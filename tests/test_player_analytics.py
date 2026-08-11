@@ -159,6 +159,61 @@ class TestClassifyRole:
         assert role == "Unclassified"
 
 
+class TestBattingPercentiles:
+    def test_unqualified_player_returns_none(self, toy_deliveries):
+        assert pa.batting_percentiles(toy_deliveries, "Alice", min_balls=200) is None
+
+    def test_unknown_player_returns_none(self, toy_deliveries):
+        assert pa.batting_percentiles(toy_deliveries, "Nobody", min_balls=0) is None
+
+    def test_percentile_ranks_against_qualified_peers(self, toy_deliveries):
+        # Averages: Alice=5.0, Bob=undefined (never dismissed, excluded),
+        # Yusuf=6.0. Alice's average is not beaten by anyone -> lowest rank;
+        # Yusuf's is higher than Alice's -> beats exactly 1 of 2 valid peers.
+        alice = pa.batting_percentiles(toy_deliveries, "Alice", min_balls=3)
+        yusuf = pa.batting_percentiles(toy_deliveries, "Yusuf", min_balls=3)
+        assert alice["average"] == pytest.approx(0.0)
+        assert yusuf["average"] == pytest.approx(50.0)
+
+    def test_strike_rate_ranking(self, toy_deliveries):
+        # Bob has the highest SR of the three (233.3) -> beats both others.
+        bob = pa.batting_percentiles(toy_deliveries, "Bob", min_balls=3)
+        yusuf = pa.batting_percentiles(toy_deliveries, "Yusuf", min_balls=3)
+        assert bob["strike_rate"] == pytest.approx(66.7, abs=0.1)
+        assert yusuf["strike_rate"] == pytest.approx(0.0)  # slowest of the three
+
+
+class TestBowlingPercentiles:
+    def test_unqualified_player_returns_none(self, toy_deliveries):
+        assert pa.bowling_percentiles(toy_deliveries, "Zack", min_balls=100) is None
+
+    def test_economy_lower_is_better(self, toy_deliveries):
+        # Xavier concedes 12 runs/over (worse), Zack concedes 6 (better),
+        # both qualify at min_balls=6. Lower economy should rank higher.
+        xavier = pa.bowling_percentiles(toy_deliveries, "Xavier", min_balls=6)
+        zack = pa.bowling_percentiles(toy_deliveries, "Zack", min_balls=6)
+        # Peer pool of 2 (Xavier, Zack) includes the player being ranked;
+        # Zack's economy beats Xavier's (1 of 2 peers) -> 50th percentile.
+        assert zack["economy"] == pytest.approx(50.0)
+        assert xavier["economy"] == pytest.approx(0.0)  # beats nobody
+
+
+class TestStrengthsAndWeaknesses:
+    def test_splits_top_and_bottom_quartile(self):
+        percentiles = {"average": 90.0, "strike_rate": 10.0, "boundary_pct": 50.0, "dot_ball_pct": None}
+        labels = pa.BATTING_PERCENTILE_METRICS
+        strengths, weaknesses = pa.strengths_and_weaknesses(percentiles, labels)
+        assert strengths == ["Batting Average"]
+        assert weaknesses == ["Strike Rate"]
+
+    def test_middling_and_missing_metrics_omitted(self):
+        percentiles = {"average": 50.0, "strike_rate": None}
+        labels = {"average": "Batting Average", "strike_rate": "Strike Rate"}
+        strengths, weaknesses = pa.strengths_and_weaknesses(percentiles, labels)
+        assert strengths == []
+        assert weaknesses == []
+
+
 class TestCompositeIndex:
     def test_consistency_none_without_average(self):
         index = pa.composite_index({"runs": 10, "sixes": 0, "average": None, "strike_rate": None}, {"wickets": 0, "dot_balls": 0})

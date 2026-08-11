@@ -592,3 +592,98 @@ def list_players(deliveries: pd.DataFrame) -> list[str]:
     batters = set(deliveries["batter"].dropna().unique())
     bowlers = set(deliveries["bowler"].dropna().unique())
     return sorted(batters | bowlers)
+
+
+# Metrics where a *lower* value is better -- percentile rank must be
+# inverted for these relative to the "higher value wins" default.
+_LOWER_IS_BETTER = {"dot_ball_pct", "economy", "bowling_average", "bowling_strike_rate"}
+
+BATTING_PERCENTILE_METRICS = {
+    "average": "Batting Average",
+    "strike_rate": "Strike Rate",
+    "boundary_pct": "Boundary %",
+    "dot_ball_pct": "Dot Ball Control",
+}
+BOWLING_PERCENTILE_METRICS = {
+    "economy": "Economy",
+    "bowling_average": "Bowling Average",
+    "bowling_strike_rate": "Bowling Strike Rate",
+    "dot_ball_pct": "Dot Ball %",
+}
+
+
+def _percentile_rank(peer_values: pd.Series, value: float, lower_is_better: bool) -> float:
+    """% of peers this value outperforms (0-100). Ties count as a tie,
+    not a win, so a player can't inflate rank just by matching the field.
+    """
+    valid = peer_values.dropna()
+    if valid.empty:
+        return 50.0
+    if lower_is_better:
+        better = (valid > value).sum()
+    else:
+        better = (valid < value).sum()
+    return round(float(better) / len(valid) * 100, 1)
+
+
+def batting_percentiles(
+    deliveries: pd.DataFrame, player: str, min_balls: int = 200
+) -> dict[str, float | None] | None:
+    """Percentile rank (0-100) of `player`'s batting metrics against the
+    qualified peer leaderboard -- "this player's average is higher than
+    X% of qualified batters." Returns None if the player doesn't
+    qualify (insufficient balls faced in the current filter scope) or
+    the peer pool is empty.
+    """
+    board = batting_leaderboard(deliveries, min_balls=min_balls)
+    if board.empty or player not in set(board["player"]):
+        return None
+
+    row = board[board["player"] == player].iloc[0]
+    result: dict[str, float | None] = {}
+    for metric in BATTING_PERCENTILE_METRICS:
+        value = row[metric]
+        if pd.isna(value):
+            result[metric] = None
+            continue
+        result[metric] = _percentile_rank(board[metric], value, metric in _LOWER_IS_BETTER)
+    return result
+
+
+def bowling_percentiles(
+    deliveries: pd.DataFrame, player: str, min_balls: int = 120
+) -> dict[str, float | None] | None:
+    """Percentile rank (0-100) of `player`'s bowling metrics against the
+    qualified peer leaderboard. Returns None if the player doesn't
+    qualify or the peer pool is empty.
+    """
+    board = bowling_leaderboard(deliveries, min_balls=min_balls)
+    if board.empty or player not in set(board["player"]):
+        return None
+
+    row = board[board["player"] == player].iloc[0]
+    result: dict[str, float | None] = {}
+    for metric in BOWLING_PERCENTILE_METRICS:
+        value = row[metric]
+        if pd.isna(value):
+            result[metric] = None
+            continue
+        result[metric] = _percentile_rank(board[metric], value, metric in _LOWER_IS_BETTER)
+    return result
+
+
+def strengths_and_weaknesses(
+    percentiles: dict[str, float | None],
+    labels: dict[str, str],
+    strong_threshold: float = 75.0,
+    weak_threshold: float = 25.0,
+) -> tuple[list[str], list[str]]:
+    """Split a percentile dict into (strengths, weaknesses) label lists.
+
+    A metric only appears in either list once it's a clear signal (top
+    or bottom quartile against qualified peers) -- everything in between
+    is unremarkable and deliberately omitted rather than padded in.
+    """
+    strengths = [labels[k] for k, v in percentiles.items() if v is not None and v >= strong_threshold]
+    weaknesses = [labels[k] for k, v in percentiles.items() if v is not None and v <= weak_threshold]
+    return strengths, weaknesses
