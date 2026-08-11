@@ -687,3 +687,84 @@ def strengths_and_weaknesses(
     strengths = [labels[k] for k, v in percentiles.items() if v is not None and v >= strong_threshold]
     weaknesses = [labels[k] for k, v in percentiles.items() if v is not None and v <= weak_threshold]
     return strengths, weaknesses
+
+
+def batter_vs_bowler(deliveries: pd.DataFrame, batter: str, bowler: str) -> dict[str, Any]:
+    """Ball-by-ball head-to-head between one batter and one specific bowler.
+
+    Reuses batting_summary/bowling_summary exactly as-is on deliveries
+    scoped to "everything this bowler bowled" / "everything this batter
+    faced" respectively -- the same dismissal semantics as a career
+    summary (a run-out at the non-striker's end during this bowler's
+    over still counts), just narrowed to this one matchup instead of a
+    whole career. No new counting logic, so no new correctness risk.
+    """
+    bowler_scoped = deliveries[deliveries["bowler"] == bowler]
+    batter_scoped = deliveries[deliveries["batter"] == batter]
+    return {
+        "batter": batter,
+        "bowler": bowler,
+        "batting": batting_summary(bowler_scoped, batter),
+        "bowling": bowling_summary(batter_scoped, bowler),
+    }
+
+
+def batting_vs_bowler_category(deliveries: pd.DataFrame, batter: str, style_map: dict[str, tuple]) -> pd.DataFrame:
+    """A batter's record against each bowling category in `style_map`
+    (see src/intelligence/bowler_styles.py), plus overall coverage.
+
+    Only bowlers present in `style_map` are categorized -- deliveries
+    against an unmapped bowler are excluded from every category row,
+    never guessed into one. Returns an empty frame if the batter has no
+    categorizable deliveries at all.
+    """
+    bat = deliveries[deliveries["batter"] == batter].copy()
+    if bat.empty:
+        return pd.DataFrame(columns=["category", "runs", "balls", "dismissals", "strike_rate", "average", "dot_ball_pct"])
+
+    bat["_category"] = bat["bowler"].map(lambda b: style_map[b][2] if b in style_map else None)
+    categorized = bat[bat["_category"].notna()]
+    if categorized.empty:
+        return pd.DataFrame(columns=["category", "runs", "balls", "dismissals", "strike_rate", "average", "dot_ball_pct"])
+
+    rows = []
+    for category, group in categorized.groupby("_category"):
+        runs = int(group["batter_runs"].sum())
+        balls = int(group["is_legal_delivery"].sum())
+        dot_balls = int((group["is_dot_ball"] == 1).sum())
+        # Dismissals: count real dismissals (from player_out) whose bowler
+        # falls in this category -- matches the career-summary convention
+        # of using player_out rather than restricting to rows the batter
+        # was on strike for.
+        category_bowlers = {b for b in style_map if style_map[b][2] == category}
+        dismissals = int(
+            deliveries[
+                (deliveries["player_out"] == batter) & (deliveries["bowler"].isin(category_bowlers))
+            ].shape[0]
+        )
+        rows.append({
+            "category": category,
+            "runs": runs,
+            "balls": balls,
+            "dismissals": dismissals,
+            "strike_rate": _safe_div(runs * 100, balls),
+            "average": _safe_div(runs, dismissals),
+            "dot_ball_pct": _safe_div(dot_balls * 100, balls),
+        })
+
+    result = pd.DataFrame(rows).sort_values("balls", ascending=False).reset_index(drop=True)
+    return result
+
+
+def bowler_category_coverage(deliveries: pd.DataFrame, batter: str, style_map: dict[str, tuple]) -> float | None:
+    """Fraction (0-100) of `batter`'s total legal balls faced that were
+    against a bowler present in `style_map` -- always report this next
+    to a bowler-category breakdown so partial coverage is never silently
+    presented as a complete picture.
+    """
+    bat = deliveries[deliveries["batter"] == batter]
+    total_balls = int(bat["is_legal_delivery"].sum())
+    if total_balls == 0:
+        return None
+    categorized_balls = int(bat[bat["bowler"].isin(style_map.keys())]["is_legal_delivery"].sum())
+    return round(categorized_balls / total_balls * 100, 1)

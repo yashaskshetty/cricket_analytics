@@ -225,3 +225,92 @@ class TestCompositeIndex:
         index = pa.composite_index(batting, bowling)
         expected = round(0.1 * 100 + 2 * 5 + 12 * 2 + 0.5 * 10, 1)
         assert index["impact_score"] == expected
+
+
+class TestBatterVsBowler:
+    def test_head_to_head_uses_same_dismissal_semantics_as_career_summary(self, toy_deliveries):
+        # Alice faces Xavier for 3 balls (4,1,0 = 5 runs), then is run out
+        # at the non-striker's end on ball 4 (Bob on strike, still Xavier
+        # bowling) -- this must still count as a dismissal in this matchup.
+        h2h = pa.batter_vs_bowler(toy_deliveries, "Alice", "Xavier")
+        assert h2h["batter"] == "Alice"
+        assert h2h["bowler"] == "Xavier"
+        assert h2h["batting"]["runs"] == 5
+        assert h2h["batting"]["balls"] == 3
+        assert h2h["batting"]["dismissals"] == 1
+        assert h2h["batting"]["average"] == pytest.approx(5.0)
+
+    def test_bowling_side_is_scoped_to_just_this_batter(self, toy_deliveries):
+        # Xavier's figures narrowed to only the balls Alice faced from him
+        # (3 balls, 5 runs) -- not his full-innings figures (6 balls, 12 runs).
+        h2h = pa.batter_vs_bowler(toy_deliveries, "Alice", "Xavier")
+        assert h2h["bowling"]["runs_conceded"] == 5
+        assert h2h["bowling"]["balls"] == 3
+        assert h2h["bowling"]["economy"] == pytest.approx(10.0)
+        # Alice's dismissal happened on a ball Bob faced, so it's outside
+        # this batter-scoped view -- correctly zero wickets here.
+        assert h2h["bowling"]["wickets"] == 0
+
+    def test_never_faced_pairing_returns_zeroed_not_a_crash(self, toy_deliveries):
+        h2h = pa.batter_vs_bowler(toy_deliveries, "Alice", "Zack")
+        assert h2h["batting"]["balls"] == 0
+        assert h2h["batting"]["average"] is None
+
+
+class TestBowlerCategoryMatchup:
+    STYLE_MAP = {
+        "PaceBowler": ("Right", "Pace", "Right-arm Fast"),
+        "SpinBowler": ("Right", "Spin", "Right-arm Off Spin"),
+    }
+
+    @pytest.fixture
+    def category_deliveries(self, deliveries_factory):
+        rows = []
+        # 6 balls vs PaceBowler: 10 runs, dismissed on the 6th ball.
+        pace_runs = [4, 2, 0, 2, 2, 0]
+        for i, r in enumerate(pace_runs):
+            row = {"match_id": 1, "inning": 1, "over": 0, "ball": i + 1, "batting_team": "A",
+                   "bowling_team": "B", "batter": "Hero", "bowler": "PaceBowler", "batter_runs": r}
+            if i == 5:
+                row.update({"is_wicket": 1, "dismissal_kind": "bowled", "player_out": "Hero"})
+            rows.append(row)
+        # 4 balls vs SpinBowler: 8 runs, no dismissal.
+        for i, r in enumerate([2, 2, 2, 2]):
+            rows.append({"match_id": 1, "inning": 1, "over": 1, "ball": i + 1, "batting_team": "A",
+                        "bowling_team": "B", "batter": "Hero", "bowler": "SpinBowler", "batter_runs": r})
+        # 3 balls vs an uncategorized bowler.
+        for i, r in enumerate([1, 1, 3]):
+            rows.append({"match_id": 1, "inning": 1, "over": 2, "ball": i + 1, "batting_team": "A",
+                        "bowling_team": "B", "batter": "Hero", "bowler": "MysteryBowler", "batter_runs": r})
+        return deliveries_factory(rows)
+
+    def test_uncategorized_bowlers_excluded_from_every_row(self, category_deliveries):
+        result = pa.batting_vs_bowler_category(category_deliveries, "Hero", self.STYLE_MAP)
+        assert set(result["category"]) == {"Right-arm Fast", "Right-arm Off Spin"}
+        assert result["balls"].sum() == 10  # 6 + 4, the 3 MysteryBowler balls excluded
+
+    def test_per_category_stats_are_correct(self, category_deliveries):
+        result = pa.batting_vs_bowler_category(category_deliveries, "Hero", self.STYLE_MAP)
+        pace = result[result["category"] == "Right-arm Fast"].iloc[0]
+        assert pace["runs"] == 10
+        assert pace["balls"] == 6
+        assert pace["dismissals"] == 1
+        assert pace["average"] == pytest.approx(10.0)
+
+        spin = result[result["category"] == "Right-arm Off Spin"].iloc[0]
+        assert spin["runs"] == 8
+        assert spin["balls"] == 4
+        assert spin["dismissals"] == 0
+        # DataFrame float columns store an undefined average as NaN (pandas
+        # can't hold None in a float64 Series) -- still never a fabricated 0.
+        assert pd.isna(spin["average"])
+
+    def test_coverage_reports_partial_categorization_honestly(self, category_deliveries):
+        coverage = pa.bowler_category_coverage(category_deliveries, "Hero", self.STYLE_MAP)
+        assert coverage == pytest.approx(10 / 13 * 100, abs=0.1)
+
+    def test_no_categorizable_deliveries_returns_empty_frame(self, deliveries_factory):
+        rows = [{"match_id": 1, "inning": 1, "over": 0, "ball": 1, "batting_team": "A",
+                "bowling_team": "B", "batter": "Hero", "bowler": "MysteryBowler", "batter_runs": 1}]
+        result = pa.batting_vs_bowler_category(deliveries_factory(rows), "Hero", self.STYLE_MAP)
+        assert result.empty
