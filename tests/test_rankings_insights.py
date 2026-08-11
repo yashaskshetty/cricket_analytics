@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pandas as pd
+
 from src.intelligence import insights as ins
 from src.intelligence import rankings as rk
 
@@ -25,6 +27,30 @@ class TestRankings:
         rankings = rk.venue_rankings(toy_matches, toy_deliveries, min_matches=1)
         assert rankings[0]["venue"] == "Toy Stadium"
         assert rankings[0]["average_score"] is not None
+
+    def test_chase_defend_rankings_sorted_and_qualified(self):
+        # Team A: always bats first when it wins the toss and chooses "bat"
+        # -> all "defend" role, and always wins -> defend_win_pct=100.
+        # Team B: always the opponent, always batting second (chasing),
+        # always losing -> chase_win_pct=0.
+        rows = [
+            {"match_id": i, "team1": "A", "team2": "B", "winner": "A",
+             "toss_winner": "A", "toss_decision": "bat"}
+            for i in range(12)
+        ]
+        matches = pd.DataFrame(rows)
+        chase_ranks = rk.team_chase_defend_rankings(matches, mode="chase", min_matches=10)
+        team_b = next(r for r in chase_ranks if r["team"] == "B")
+        assert team_b["chase_win_pct"] == 0.0
+
+        defend_ranks = rk.team_chase_defend_rankings(matches, mode="defend", min_matches=10)
+        team_a = next(r for r in defend_ranks if r["team"] == "A")
+        assert team_a["defend_win_pct"] == 100.0
+
+    def test_chase_defend_rankings_excludes_unqualified_teams(self, toy_matches):
+        # toy_matches has exactly 1 match -- nowhere near the default
+        # min_matches=10 threshold for either role.
+        assert rk.team_chase_defend_rankings(toy_matches, mode="chase") == []
 
 
 class TestInsights:

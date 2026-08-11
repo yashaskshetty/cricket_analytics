@@ -550,6 +550,14 @@ def batting_leaderboard(deliveries: pd.DataFrame, min_balls: int = 200) -> pd.Da
     grouped["dot_ball_pct"] = grouped.apply(
         lambda r: _safe_div(r["dot_balls"] * 100, r["balls"]), axis=1
     )
+    # .apply(axis=1) infers an object dtype instead of float64 when every
+    # row happens to return None (e.g. a narrowly-filtered view where no
+    # qualified player has been dismissed yet) -- an object column then
+    # breaks numeric ops like nlargest/nsmallest for callers (found via a
+    # real narrow-scope query, not a synthetic edge case). Coercing back
+    # to numeric keeps "undefined" as NaN rather than an untyped None.
+    for col in ("average", "strike_rate", "boundary_pct", "dot_ball_pct"):
+        grouped[col] = pd.to_numeric(grouped[col], errors="coerce")
     return grouped[grouped["balls"] >= min_balls].reset_index(drop=True)
 
 
@@ -584,6 +592,11 @@ def bowling_leaderboard(deliveries: pd.DataFrame, min_balls: int = 120) -> pd.Da
     grouped["dot_ball_pct"] = grouped.apply(
         lambda r: _safe_div(r["dot_balls"] * 100, r["balls"]), axis=1
     )
+    # See the matching comment in batting_leaderboard(): .apply(axis=1)
+    # can yield an object dtype when every row is None, which breaks
+    # numeric ops like nlargest/nsmallest downstream.
+    for col in ("economy", "bowling_average", "bowling_strike_rate", "dot_ball_pct"):
+        grouped[col] = pd.to_numeric(grouped[col], errors="coerce")
     return grouped[grouped["balls"] >= min_balls].reset_index(drop=True)
 
 
@@ -753,6 +766,11 @@ def batting_vs_bowler_category(deliveries: pd.DataFrame, batter: str, style_map:
         })
 
     result = pd.DataFrame(rows).sort_values("balls", ascending=False).reset_index(drop=True)
+    # A single-row result whose only "average" value is None gets an object
+    # dtype column (pandas can't infer float from a lone None), which
+    # breaks numeric ops like nsmallest/nlargest downstream -- force it
+    # back to float64 so undefined stays NaN instead of an untyped None.
+    result["average"] = pd.to_numeric(result["average"], errors="coerce")
     return result
 
 

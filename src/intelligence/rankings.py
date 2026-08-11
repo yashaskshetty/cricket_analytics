@@ -69,6 +69,21 @@ def team_win_rankings(matches: pd.DataFrame, min_matches: int = 20) -> list[dict
     return rows
 
 
+def team_chase_defend_rankings(matches: pd.DataFrame, mode: str = "chase", min_matches: int = 10) -> list[dict]:
+    """All teams ranked by win % when chasing (mode="chase") or defending
+    (mode="defend"), qualified by a minimum matches-in-that-role threshold.
+    """
+    teams = sorted(set(matches["team1"].dropna()) | set(matches["team2"].dropna()))
+    matches_key, pct_key = f"{mode}_matches", f"{mode}_win_pct"
+    rows = []
+    for team in teams:
+        order = ta.team_batting_order_record(matches, team)
+        if order[matches_key] >= min_matches:
+            rows.append({"team": team, **order})
+    rows.sort(key=lambda r: (r[pct_key] is None, -(r[pct_key] or 0)))
+    return rows
+
+
 def venue_rankings(matches: pd.DataFrame, deliveries: pd.DataFrame, min_matches: int = 5) -> list[dict]:
     """All venues ranked by average innings score, qualified by a minimum matches-hosted threshold."""
     rows = []

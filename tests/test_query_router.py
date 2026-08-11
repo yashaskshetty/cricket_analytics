@@ -132,3 +132,147 @@ class TestAnswerQueryRouting:
         result = qr.answer_query("profile of Nobody Special", matches=toy_matches, deliveries=toy_deliveries)
         # No known player/team named -> falls through to unrecognized, not a crash.
         assert result["query_type"] in ("unrecognized", "top_run_scorers")
+
+
+class TestHeadToHead:
+    def test_head_to_head_routes_to_batter_vs_bowler(self, toy_deliveries, toy_matches):
+        result = qr.answer_query("head to head between Alice and Xavier", matches=toy_matches, deliveries=toy_deliveries)
+        assert result["query_type"] == "head_to_head"
+        assert result["data"]["batter"] == "Alice"
+        assert result["data"]["bowler"] == "Xavier"
+        assert result["data"]["batting"]["runs"] == 5
+
+    def test_head_to_head_with_no_shared_deliveries_is_honest(self, toy_deliveries, toy_matches):
+        result = qr.answer_query("head to head between Alice and Zack", matches=toy_matches, deliveries=toy_deliveries)
+        assert result["matched"] is False
+        assert "no recorded deliveries" in result["answer"]
+
+    def test_plain_vs_still_routes_to_compare_not_head_to_head(self, toy_deliveries, toy_matches):
+        # "vs" alone (no "head to head"/"h2h") must keep its existing
+        # side-by-side compare_players behavior -- a real regression risk
+        # when adding the new head-to-head phrasing.
+        result = qr.answer_query("Alice vs Yusuf", matches=toy_matches, deliveries=toy_deliveries)
+        assert result["query_type"] == "compare_players"
+
+
+class TestBowlerTypeMatchup:
+    @pytest.fixture
+    def pace_vs_hero(self, deliveries_factory):
+        rows = []
+        for i in range(8):
+            rows.append({"match_id": 1, "inning": 1, "over": 0, "ball": i + 1, "batting_team": "A",
+                        "bowling_team": "B", "batter": "TestHero", "bowler": "JJ Bumrah", "batter_runs": 1,
+                        "is_wicket": 1 if i == 7 else 0,
+                        "dismissal_kind": "bowled" if i == 7 else None,
+                        "player_out": "TestHero" if i == 7 else None})
+        return deliveries_factory(rows)
+
+    def test_routes_to_bowler_type_matchup(self, pace_vs_hero, toy_matches):
+        result = qr.answer_query("how does TestHero perform against pace", matches=toy_matches, deliveries=pace_vs_hero)
+        assert result["query_type"] == "bowler_type_matchup"
+        assert "Right-arm Fast" in result["answer"]
+
+    def test_no_categorized_bowlers_is_honest(self, toy_deliveries, toy_matches):
+        # Toy fixture bowlers (Xavier, Zack) aren't in the curated style table.
+        result = qr.answer_query("how does Alice perform against spin", matches=toy_matches, deliveries=toy_deliveries)
+        assert result["matched"] is False
+        assert result["query_type"] == "bowler_type_matchup"
+
+
+class TestVenueAndPhaseScoping:
+    @pytest.fixture
+    def venue_variant_data(self, deliveries_factory):
+        # Same ground, two inconsistent spellings -- must both be included
+        # when the venue is queried by either spelling.
+        matches = pd.DataFrame([
+            {"match_id": 1, "season": 2023, "team1": "Team Alpha", "team2": "Team Beta", "venue": "M Chinnaswamy Stadium", "date": "2023-01-01"},
+            {"match_id": 2, "season": 2023, "team1": "Team Alpha", "team2": "Team Beta", "venue": "M. Chinnaswamy Stadium, Bengaluru", "date": "2023-01-02"},
+        ])
+        rows = []
+        for i in range(32):
+            rows.append({"match_id": 1, "inning": 1, "over": i // 6, "ball": (i % 6) + 1, "batting_team": "Team Alpha",
+                        "bowling_team": "Team Beta", "batter": "PlayerOne", "bowler": "X", "batter_runs": 2,
+                        "is_wicket": 1 if i == 31 else 0,
+                        "dismissal_kind": "bowled" if i == 31 else None,
+                        "player_out": "PlayerOne" if i == 31 else None})
+        for i in range(32):
+            rows.append({"match_id": 2, "inning": 1, "over": i // 6, "ball": (i % 6) + 1, "batting_team": "Team Alpha",
+                        "bowling_team": "Team Beta", "batter": "PlayerTwo", "bowler": "X", "batter_runs": 4,
+                        "is_wicket": 1 if i == 31 else 0,
+                        "dismissal_kind": "bowled" if i == 31 else None,
+                        "player_out": "PlayerTwo" if i == 31 else None})
+        return matches, deliveries_factory(rows)
+
+    def test_venue_query_aggregates_all_spelling_variants(self, venue_variant_data):
+        matches, deliveries = venue_variant_data
+        result = qr.answer_query("best batsman at Chinnaswamy Stadium", matches=matches, deliveries=deliveries)
+        assert result["query_type"] == "best_batsman"
+        players_seen = {row["player"] for row in result["data"]}
+        # Both PlayerOne (venue spelling #1) and PlayerTwo (spelling #2)
+        # must appear -- proof both variants were included in the scope.
+        assert players_seen == {"PlayerOne", "PlayerTwo"}
+
+    def test_phase_scoped_best_batsman(self, deliveries_factory):
+        rows = []
+        for i in range(32):
+            rows.append({"match_id": 1, "inning": 1, "over": 0, "ball": i + 1, "batting_team": "Team Alpha",
+                        "bowling_team": "Team Beta", "batter": "PowerplayHero", "bowler": "X", "batter_runs": 1,
+                        "phase": "Powerplay",
+                        "is_wicket": 1 if i == 31 else 0,
+                        "dismissal_kind": "bowled" if i == 31 else None,
+                        "player_out": "PowerplayHero" if i == 31 else None})
+        for i in range(32):
+            rows.append({"match_id": 1, "inning": 1, "over": 9, "ball": i + 1, "batting_team": "Team Alpha",
+                        "bowling_team": "Team Beta", "batter": "MiddleHero", "bowler": "X", "batter_runs": 2,
+                        "phase": "Middle Overs",
+                        "is_wicket": 1 if i == 31 else 0,
+                        "dismissal_kind": "bowled" if i == 31 else None,
+                        "player_out": "MiddleHero" if i == 31 else None})
+        deliveries = deliveries_factory(rows)
+        matches = pd.DataFrame([{"match_id": 1, "season": 2024, "team1": "Team Alpha", "team2": "Team Beta", "date": "2024-01-01"}])
+        result = qr.answer_query("best batsman in the middle overs", matches=matches, deliveries=deliveries)
+        assert result["query_type"] == "best_batsman"
+        assert result["data"][0]["player"] == "MiddleHero"
+
+
+class TestChaseDefendStrength:
+    def test_chasing_strength_query(self, deliveries_factory):
+        rows = [
+            {"match_id": i, "team1": "A", "team2": "B", "winner": "A",
+             "toss_winner": "A", "toss_decision": "field"}
+            for i in range(12)
+        ]
+        matches = pd.DataFrame(rows)
+        result = qr.answer_query("which team is strongest while chasing", matches=matches, deliveries=deliveries_factory([]))
+        assert result["query_type"] == "chase_strength_rankings"
+        assert result["data"][0]["team"] == "A"
+
+
+class TestConversationalContext:
+    def test_followup_resolves_last_player(self, toy_deliveries, toy_matches):
+        first = qr.answer_query("profile of Alice", matches=toy_matches, deliveries=toy_deliveries)
+        assert first["context"]["last_player"] == "Alice"
+
+        followup = qr.answer_query("what about strike rate?", matches=toy_matches, deliveries=toy_deliveries, context=first["context"])
+        assert followup["query_type"] == "player_stat"
+        assert "Alice" in followup["answer"]
+        assert "strike rate" in followup["answer"].lower()
+
+    def test_leaderboard_result_sets_context_to_top_entry(self, deliveries_factory):
+        rows = []
+        for i in range(125):
+            rows.append({"match_id": 1, "inning": 1, "over": i // 6, "ball": (i % 6) + 1, "batting_team": "Team Alpha",
+                        "bowling_team": "Team Beta", "batter": "Bat1", "bowler": "TopBowler", "batter_runs": 0,
+                        "is_wicket": 1 if i % 10 == 0 else 0,
+                        "dismissal_kind": "bowled" if i % 10 == 0 else None,
+                        "player_out": "Bat1" if i % 10 == 0 else None})
+        matches = pd.DataFrame([{"match_id": 1, "season": 2024, "team1": "Team Alpha", "team2": "Team Beta", "date": "2024-01-01"}])
+        result = qr.answer_query("top wicket takers", matches=matches, deliveries=deliveries_factory(rows))
+        assert result["context"]["last_player"] == "TopBowler"
+
+    def test_no_context_means_generic_leaderboard_not_a_player_stat(self, toy_deliveries, toy_matches):
+        # With no prior context, a bare stat keyword can only be answered
+        # as a generic leaderboard query -- it must NOT be misread as
+        # referring to some player, since none was ever mentioned.
+        result = qr.answer_query("what about strike rate?", matches=toy_matches, deliveries=toy_deliveries)
+        assert result["query_type"] != "player_stat"
