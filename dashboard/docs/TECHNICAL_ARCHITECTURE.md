@@ -172,15 +172,31 @@ Parses Cricsheet JSON.
 
 src/analytics/
 
-All cricket analytics calculations.
+All cricket analytics calculations. Two kinds, deliberately kept
+separate:
+
+- player_analytics.py / team_analytics.py / venue_analytics.py /
+  match_analytics.py: pure, on-demand functions over an already-loaded
+  (and possibly already-filtered) DataFrame. No Streamlit dependency.
+  This is what every dashboard page calls.
+- player_stats.py, batting/*.py, bowling/*.py: offline batch pipelines
+  that pre-aggregate career-long stats to CSV. Kept for reproducibility,
+  not used by the dashboard for anything that needs to respond to a
+  filter (a static CSV can't).
 
 src/visualizations/
 
-Reusable UI components.
+Reusable UI components: theme.py (colors/typography), cards.py
+(metric/hero/insight cards), charts.py (Plotly chart builders),
+layouts.py (section headers, spacers, empty states), tables.py
+(N/A-safe number formatting, CSV export).
 
 src/intelligence/
 
-AI insights.
+Deterministic rankings and insights (rankings.py, insights.py) built on
+top of src/analytics/ -- rules-based aggregation, not a language model.
+scouting.py and recommendation.py are documented interface stubs for
+future work, not implemented functionality.
 
 utils/
 
@@ -466,9 +482,12 @@ Analytics layer should remain reusable.
 
 # Future Modules
 
-AI Insights
+AI Insights: deterministic version shipped (src/intelligence/insights.py,
+rankings.py, dashboard/pages/ai_assistant.py). Still future work: an
+actual RAG/LLM layer consuming rankings.py's structured output for
+natural-language queries.
 
-Player Recommendations
+Player Recommendations (recommendation.py stub exists, not implemented)
 
 Match Prediction
 
@@ -476,7 +495,7 @@ Win Probability
 
 Fantasy Team Optimizer
 
-Scouting Engine
+Scouting Engine (scouting.py stub exists, not implemented)
 
 LLM Assistant
 
