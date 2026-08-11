@@ -26,10 +26,10 @@ from utils.data_loader import load_data
 from src.analytics import team_analytics as ta
 from src.visualizations.theme import (
     inject_css, apply_chart_theme, PRIMARY, SECONDARY, ACCENT, SUCCESS,
-    WARNING, TEXT_MUTED, BORDER,
+    WARNING, TEXT_MUTED, TEXT_SECONDARY, BORDER,
 )
 from src.visualizations.cards import hero_banner, metric_card, insight_card
-from src.visualizations.layouts import section_header, spacer, empty_state, page_footer
+from src.visualizations.layouts import section_header, spacer, empty_state, page_footer, sidebar_masthead
 from src.visualizations.tables import format_number, format_percent, render_table
 
 st.set_page_config(page_title="CPIS | Team Analytics", page_icon="🏆",
@@ -45,20 +45,7 @@ if matches_raw.empty:
     st.stop()
 
 with st.sidebar:
-    st.markdown(
-        f"""
-        <div style="text-align:center; padding: 10px 0 20px 0; border-bottom: 1px solid {BORDER}; margin-bottom: 18px;">
-            <p style="font-size:20px; font-weight:800; color:#FFFFFF; margin:0;
-            background: linear-gradient(90deg, #FFFFFF 0%, {PRIMARY} 100%);
-            -webkit-background-clip: text; -webkit-text-fill-color: transparent;">
-            🏆 Team Analytics</p>
-            <p style="font-size:10px; color:{TEXT_MUTED}; margin:4px 0 0 0;
-            letter-spacing:0.1em; text-transform:uppercase; font-weight:600;">
-            Team Intelligence Suite</p>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
+    sidebar_masthead("Team Intelligence")
 
     teams_list = sorted(set(matches_raw["team1"].dropna()) | set(matches_raw["team2"].dropna()))
     selected_team = st.selectbox("Select Team", teams_list, key="team_select")
@@ -74,7 +61,12 @@ if selected_season != "All Seasons":
 
 record = ta.team_record(matches, selected_team)
 
-hero_banner(selected_team, "Team Intelligence · Win/Loss Analysis", "Team Profile")
+hero_banner(
+    eyebrow="Team Intelligence Profile",
+    title=selected_team,
+    subtitle="Win/loss record, strength profile, and season-by-season trajectory.",
+    tag="Team Profile",
+)
 
 k1, k2, k3, k4, k5, k6 = st.columns(6)
 with k1:
@@ -97,6 +89,38 @@ if record["matches"] == 0:
     st.stop()
 
 # ──────────────────────────────────────────────────────────────
+# Strength Profile — radar, not another bar chart
+# ──────────────────────────────────────────────────────────────
+
+section_header("Strength Profile", "Percentile rank vs. every other qualified team in this view", "🧭")
+strength = ta.team_strength_profile(deliveries, matches, selected_team)
+if strength is None:
+    empty_state("Not enough matches for this team (or its peers) in the current view to build a strength profile.")
+else:
+    axes = list(ta.STRENGTH_AXES)
+    values = [strength[axis] if strength[axis] is not None else 0 for axis in axes]
+    fig = go.Figure()
+    fig.add_trace(go.Scatterpolar(
+        r=values + [values[0]], theta=list(axes) + [axes[0]],
+        fill="toself", fillcolor="rgba(227, 166, 47, 0.18)",
+        line=dict(color=PRIMARY, width=2), marker=dict(size=5, color=PRIMARY),
+        name=selected_team,
+    ))
+    fig.update_layout(
+        height=460,
+        polar=dict(radialaxis=dict(range=[0, 100], showticklabels=True, ticksuffix="th")),
+        showlegend=False,
+    )
+    st.plotly_chart(apply_chart_theme(fig), use_container_width=True)
+    st.caption(
+        f"Each axis is a percentile rank against the {strength['qualified_teams']} teams meeting the "
+        f"minimum-matches threshold in this view — 50th is average, 90th+ is elite. Chase/Defend reflect "
+        f"win rate when batting second/first (derived from toss outcome, not a fabricated score)."
+    )
+
+spacer()
+
+# ──────────────────────────────────────────────────────────────
 # Season Performance
 # ──────────────────────────────────────────────────────────────
 
@@ -109,7 +133,7 @@ else:
     with col1:
         fig = px.bar(
             season_record, x="season", y="wins", title="Wins Per Season",
-            color="wins", color_continuous_scale=px.colors.sequential.Blues,
+            color="wins", color_continuous_scale=[[0, SECONDARY], [1, PRIMARY]],
             labels={"season": "Season", "wins": "Wins"},
         )
         fig.update_layout(xaxis=dict(type="category"), coloraxis_showscale=False)
@@ -168,7 +192,7 @@ else:
     with col2:
         fig = px.bar(
             h2h.dropna(subset=["win_pct"]), y="opponent", x="win_pct", orientation="h",
-            color="win_pct", color_continuous_scale=px.colors.sequential.Viridis,
+            color="win_pct", color_continuous_scale=[[0, SECONDARY], [0.5, PRIMARY], [1, ACCENT]],
             labels={"opponent": "", "win_pct": "Win %"},
         )
         fig.update_layout(yaxis={"categoryorder": "total ascending"}, coloraxis_showscale=False)

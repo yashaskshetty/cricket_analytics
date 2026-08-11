@@ -68,3 +68,111 @@ class TestSeasonRecord:
         row_2023 = record[record["season"] == 2023].iloc[0]
         assert row_2023["matches"] == 3
         assert row_2023["wins"] == 1
+
+
+@pytest.fixture
+def matches_with_toss():
+    """Team A: 3 matches batting first (defend, 2 wins), 2 matches
+    batting second (chase, 2 wins) -- batting order derived from
+    toss_winner/toss_decision, exercising both "won toss and chose X"
+    and "opponent won toss and chose X" branches.
+    """
+    return pd.DataFrame([
+        {"match_id": 1, "team1": "A", "team2": "B", "winner": "A", "result": "runs",
+         "toss_winner": "A", "toss_decision": "bat"},          # A bats first (own choice), wins
+        {"match_id": 2, "team1": "A", "team2": "B", "winner": "A", "result": "runs",
+         "toss_winner": "B", "toss_decision": "field"},        # B fields -> A bats first, wins
+        {"match_id": 3, "team1": "A", "team2": "B", "winner": "B", "result": "wickets",
+         "toss_winner": "A", "toss_decision": "bat"},          # A bats first (own choice), loses
+        {"match_id": 4, "team1": "A", "team2": "B", "winner": "A", "result": "wickets",
+         "toss_winner": "A", "toss_decision": "field"},        # A fields -> A bats second, wins
+        {"match_id": 5, "team1": "A", "team2": "B", "winner": "A", "result": "wickets",
+         "toss_winner": "B", "toss_decision": "bat"},          # B bats -> A bats second, wins
+    ])
+
+
+class TestBattingOrderRecord:
+    def test_defend_vs_chase_split(self, matches_with_toss):
+        order = ta.team_batting_order_record(matches_with_toss, "A")
+        assert order["defend_matches"] == 3
+        assert order["defend_wins"] == 2
+        assert order["defend_win_pct"] == pytest.approx(2 / 3 * 100, abs=0.01)
+        assert order["chase_matches"] == 2
+        assert order["chase_wins"] == 2
+        assert order["chase_win_pct"] == pytest.approx(100.0)
+
+    def test_no_matches_returns_none_rates_not_zero(self, matches_with_toss):
+        order = ta.team_batting_order_record(matches_with_toss, "Z")
+        assert order["defend_matches"] == 0
+        assert order["defend_win_pct"] is None
+        assert order["chase_win_pct"] is None
+
+
+class TestTeamRateMetrics:
+    def test_batting_run_rate(self, deliveries_factory):
+        rows = [
+            {"match_id": 1, "inning": 1, "over": 0, "ball": i, "batting_team": "A", "bowling_team": "B",
+             "batter": "P", "bowler": "X", "batter_runs": 1}
+            for i in range(1, 7)
+        ]
+        deliveries = deliveries_factory(rows)
+        # 6 runs off 6 legal balls -> run rate 6.0
+        assert ta.team_batting_run_rate(deliveries, "A") == pytest.approx(6.0)
+        assert ta.team_batting_run_rate(deliveries, "Z") is None
+
+    def test_bowling_economy_excludes_byes_and_legbyes(self, deliveries_factory):
+        rows = [
+            {"match_id": 1, "inning": 1, "over": 0, "ball": 1, "batting_team": "A", "bowling_team": "B",
+             "batter": "P", "bowler": "X", "batter_runs": 4, "is_four": 1},
+            {"match_id": 1, "inning": 1, "over": 0, "ball": 2, "batting_team": "A", "bowling_team": "B",
+             "batter": "P", "bowler": "X", "batter_runs": 0, "byes": 4, "extras_runs": 4, "total_runs": 4},
+        ]
+        deliveries = deliveries_factory(rows)
+        # 4 batter runs + 4 byes = 8 total runs off 2 balls, but byes aren't
+        # charged to the bowler -> economy reflects only the 4 batter runs.
+        assert ta.team_bowling_economy(deliveries, "B") == pytest.approx(4 * 6 / 2)
+
+    def test_phase_run_rate(self, deliveries_factory):
+        rows = [
+            {"match_id": 1, "inning": 1, "over": 0, "ball": 1, "batting_team": "A", "bowling_team": "B",
+             "batter": "P", "bowler": "X", "batter_runs": 6, "is_six": 1, "phase": "Powerplay"},
+            {"match_id": 1, "inning": 1, "over": 15, "ball": 1, "batting_team": "A", "bowling_team": "B",
+             "batter": "P", "bowler": "X", "batter_runs": 1, "phase": "Death Overs"},
+        ]
+        deliveries = deliveries_factory(rows)
+        assert ta.team_phase_run_rate(deliveries, "A", "Powerplay") == pytest.approx(36.0)
+        assert ta.team_phase_run_rate(deliveries, "A", "Death Overs") == pytest.approx(6.0)
+        assert ta.team_phase_run_rate(deliveries, "A", "Middle Overs") is None
+
+
+class TestTeamStrengthProfile:
+    def test_unqualified_team_returns_none(self, matches_with_toss, deliveries_factory):
+        profile = ta.team_strength_profile(deliveries_factory([]), matches_with_toss, "A", min_matches=100)
+        assert profile is None
+
+    def test_qualified_team_returns_all_axes(self, deliveries_factory):
+        # Two teams, each with plenty of matches and deliveries so both qualify.
+        matches_rows = []
+        for i in range(12):
+            matches_rows.append({
+                "match_id": i, "team1": "A", "team2": "B", "winner": "A" if i % 2 == 0 else "B",
+                "result": "runs", "toss_winner": "A", "toss_decision": "bat",
+            })
+        matches = pd.DataFrame(matches_rows)
+
+        deliv_rows = []
+        for i in range(12):
+            for ball in range(1, 7):
+                deliv_rows.append({"match_id": i, "inning": 1, "over": 0, "ball": ball,
+                                    "batting_team": "A", "bowling_team": "B", "batter": "P", "bowler": "X",
+                                    "batter_runs": 1, "phase": "Powerplay"})
+                deliv_rows.append({"match_id": i, "inning": 2, "over": 15, "ball": ball,
+                                    "batting_team": "B", "bowling_team": "A", "batter": "Q", "bowler": "Y",
+                                    "batter_runs": 1, "phase": "Death Overs"})
+        deliveries = deliveries_factory(deliv_rows)
+
+        profile = ta.team_strength_profile(deliveries, matches, "A", min_matches=10)
+        assert profile is not None
+        assert profile["qualified_teams"] == 2
+        for axis in ta.STRENGTH_AXES:
+            assert axis in profile

@@ -28,7 +28,7 @@ from src.visualizations.theme import (
     BORDER, PALETTE,
 )
 from src.visualizations.cards import hero_banner, metric_card, insight_card
-from src.visualizations.layouts import section_header, spacer, empty_state, page_footer
+from src.visualizations.layouts import section_header, spacer, empty_state, page_footer, sidebar_masthead
 from src.visualizations.tables import format_number, format_percent, render_table
 
 st.set_page_config(page_title="CPIS | Venue Analytics", page_icon="🏟️",
@@ -44,20 +44,7 @@ if matches_raw.empty:
     st.stop()
 
 with st.sidebar:
-    st.markdown(
-        f"""
-        <div style="text-align:center; padding: 10px 0 20px 0; border-bottom: 1px solid {BORDER}; margin-bottom: 18px;">
-            <p style="font-size:20px; font-weight:800; color:#FFFFFF; margin:0;
-            background: linear-gradient(90deg, #FFFFFF 0%, {PRIMARY} 100%);
-            -webkit-background-clip: text; -webkit-text-fill-color: transparent;">
-            🏟️ Venue Analytics</p>
-            <p style="font-size:10px; color:{TEXT_MUTED}; margin:4px 0 0 0;
-            letter-spacing:0.1em; text-transform:uppercase; font-weight:600;">
-            Venue Intelligence Suite</p>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
+    sidebar_masthead("Venue Intelligence")
 
     venue_list = sorted(matches_raw["venue"].dropna().unique())
     selected_venue = st.selectbox("Select Venue", venue_list, key="venue_select")
@@ -73,7 +60,12 @@ deliveries = deliveries_raw[deliveries_raw["match_id"].isin(matches["match_id"])
 
 summary = va.venue_summary(matches, deliveries)
 
-hero_banner(selected_venue, "Venue Intelligence · Pitch Analytics", "Venue Profile")
+hero_banner(
+    eyebrow="Venue Intelligence Profile",
+    title=selected_venue,
+    subtitle="Pitch behaviour, chase vs defend outcomes, and phase-by-phase scoring at this ground.",
+    tag="Venue Profile",
+)
 
 if summary["matches_played"] == 0:
     st.warning(f"No matches found at **{selected_venue}** under the current filters.")

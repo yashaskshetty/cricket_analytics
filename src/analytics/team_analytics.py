@@ -166,6 +166,119 @@ def team_bowling_by_season(deliveries: pd.DataFrame, matches: pd.DataFrame, team
     return grouped.sort_values("season").reset_index(drop=True)
 
 
+def team_batting_order_record(matches: pd.DataFrame, team: str) -> dict[str, Any]:
+    """Win rate when `team` batted first (defending a total) vs batted
+    second (chasing), derived from toss_winner/toss_decision -- the same
+    toss-based approach team_toss_impact already uses, rather than
+    scanning ball-by-ball innings order for what the toss already tells us.
+    """
+    played = team_matches(matches, team).dropna(subset=["toss_winner", "toss_decision", "winner"])
+    if played.empty:
+        return {"defend_matches": 0, "defend_wins": 0, "defend_win_pct": None,
+                "chase_matches": 0, "chase_wins": 0, "chase_win_pct": None}
+
+    won_toss = played["toss_winner"] == team
+    batted_first = np.where(won_toss, played["toss_decision"] == "bat", played["toss_decision"] == "field")
+    played = played.assign(_batted_first=batted_first, _won=played["winner"] == team)
+
+    no_result_mask = _is_no_result(played)
+    decided = played[~no_result_mask]
+    defend = decided[decided["_batted_first"]]
+    chase = decided[~decided["_batted_first"]]
+
+    return {
+        "defend_matches": len(defend), "defend_wins": int(defend["_won"].sum()),
+        "defend_win_pct": _safe_div(defend["_won"].sum() * 100, len(defend)) if len(defend) else None,
+        "chase_matches": len(chase), "chase_wins": int(chase["_won"].sum()),
+        "chase_win_pct": _safe_div(chase["_won"].sum() * 100, len(chase)) if len(chase) else None,
+    }
+
+
+def team_batting_run_rate(deliveries: pd.DataFrame, team: str) -> float | None:
+    """Team's overall batting run rate (runs per over) across the given view."""
+    subset = deliveries[deliveries["batting_team"] == team]
+    balls = subset["is_legal_delivery"].sum()
+    if balls == 0:
+        return None
+    return _safe_div(subset["total_runs"].sum() * 6, balls)
+
+
+def team_bowling_economy(deliveries: pd.DataFrame, team: str) -> float | None:
+    """Team's overall bowling economy (runs conceded per over) across the given view."""
+    subset = deliveries[deliveries["bowling_team"] == team]
+    balls = subset["is_legal_delivery"].sum()
+    if balls == 0:
+        return None
+    runs_conceded = subset["total_runs"] - subset["byes"] - subset["legbyes"]
+    return _safe_div(runs_conceded.sum() * 6, balls)
+
+
+def team_phase_run_rate(deliveries: pd.DataFrame, team: str, phase: str) -> float | None:
+    """Team's batting run rate in one match phase (e.g. "Powerplay", "Death Overs")."""
+    subset = deliveries[(deliveries["batting_team"] == team) & (deliveries["phase"] == phase)]
+    balls = subset["is_legal_delivery"].sum()
+    if balls == 0:
+        return None
+    return _safe_div(subset["total_runs"].sum() * 6, balls)
+
+
+STRENGTH_AXES = ("Batting", "Bowling", "Powerplay", "Death Overs", "Chase", "Defend")
+
+
+def team_strength_profile(
+    deliveries: pd.DataFrame, matches: pd.DataFrame, team: str, min_matches: int = 10
+) -> dict[str, Any] | None:
+    """Percentile-rank `team` against every other qualified team (>= min_matches
+    played in this view) across six axes, for a strength radar -- mirrors the
+    player percentile-ranking approach in player_analytics.py (empirical rank
+    against a qualified peer group, not an arbitrary 0-10 score).
+
+    Returns None if `team` itself doesn't meet the qualification threshold in
+    the current view (never a fabricated profile for an unqualified team).
+    """
+    teams = sorted(set(matches["team1"].dropna()) | set(matches["team2"].dropna()))
+    rows = []
+    for t in teams:
+        record = team_record(matches, t)
+        if record["matches"] < min_matches:
+            continue
+        order = team_batting_order_record(matches, t)
+        rows.append({
+            "team": t,
+            "batting_rr": team_batting_run_rate(deliveries, t),
+            "bowling_econ": team_bowling_economy(deliveries, t),
+            "powerplay_rr": team_phase_run_rate(deliveries, t, "Powerplay"),
+            "death_rr": team_phase_run_rate(deliveries, t, "Death Overs"),
+            "chase_win_pct": order["chase_win_pct"],
+            "defend_win_pct": order["defend_win_pct"],
+        })
+
+    board = pd.DataFrame(rows)
+    if board.empty or team not in set(board["team"]):
+        return None
+    row = board[board["team"] == team].iloc[0]
+
+    def _pct(column: str, lower_is_better: bool = False) -> float | None:
+        value = row[column]
+        if pd.isna(value):
+            return None
+        valid = board[column].dropna()
+        if valid.empty:
+            return 50.0
+        better = (valid > value).sum() if lower_is_better else (valid < value).sum()
+        return round(float(better) / len(valid) * 100, 1)
+
+    return {
+        "Batting": _pct("batting_rr"),
+        "Bowling": _pct("bowling_econ", lower_is_better=True),
+        "Powerplay": _pct("powerplay_rr"),
+        "Death Overs": _pct("death_rr"),
+        "Chase": _pct("chase_win_pct"),
+        "Defend": _pct("defend_win_pct"),
+        "qualified_teams": len(board),
+    }
+
+
 def team_match_log(matches: pd.DataFrame, team: str, limit: int = 20) -> pd.DataFrame:
     """Most recent matches for one team, with a Result column (Won/Lost/No Result)."""
     played = team_matches(matches, team)
