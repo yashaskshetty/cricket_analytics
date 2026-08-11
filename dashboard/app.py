@@ -1,7 +1,7 @@
 """
 ====================================================
 CPIS — Cricket Performance Intelligence System
-Home Dashboard Version 2
+Home
 ====================================================
 Run:
     streamlit run dashboard/app.py
@@ -10,33 +10,22 @@ Run:
 from __future__ import annotations
 
 import sys
-import textwrap
 from pathlib import Path
 
-# Ensure project root is on the Python path
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 import streamlit as st
 
-# ── Data Layer ─────────────────────────────────────────────
 from utils.data_loader import load_data
 from utils.metrics import dashboard_metrics, league_records, league_statistics
 
-# ── Visualization Layer ────────────────────────────────────
-from src.visualizations.theme import (
-    inject_css,
-    PRIMARY,
-    SECONDARY,
-    ACCENT,
-    TEXT_PRIMARY,
-    TEXT_SECONDARY,
-    TEXT_MUTED,
-    BORDER,
-    CARD,
-)
-from src.visualizations.cards import metric_card, insight_card, hero_banner, nav_card
+from src.intelligence.insights import generate_league_insights
+
+from src.visualizations.theme import inject_css, TEXT_MUTED, BORDER
+from src.visualizations.cards import metric_card, insight_card, hero_banner, nav_card, stat_strip, badge
+from src.visualizations.layouts import sidebar_masthead, section_header, page_footer, spacer
 from src.visualizations.charts import (
     runs_trend_area_chart,
     matches_per_season_chart,
@@ -46,10 +35,6 @@ from src.visualizations.charts import (
 )
 from src.visualizations.tables import format_number
 
-# ──────────────────────────────────────────────────────────────
-# Page Configuration
-# ──────────────────────────────────────────────────────────────
-
 st.set_page_config(
     page_title="CPIS | Cricket Performance Intelligence System",
     page_icon="🏏",
@@ -57,7 +42,6 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-# ── Inject global CSS ──────────────────────────────────────
 st.markdown(inject_css(), unsafe_allow_html=True)
 
 # ──────────────────────────────────────────────────────────────
@@ -73,74 +57,35 @@ deliveries_raw = datasets["deliveries"]
 # ──────────────────────────────────────────────────────────────
 
 with st.sidebar:
-    st.markdown(
-        textwrap.dedent(
-            f"""
-            <div style="text-align:center; padding: 12px 0 24px 0; border-bottom: 1px solid {BORDER}; margin-bottom: 20px;">
-                <p style="
-                    font-size: 22px;
-                    font-weight: 800;
-                    color: #FFFFFF;
-                    margin: 0;
-                    letter-spacing: -0.01em;
-                    background: linear-gradient(90deg, #FFFFFF 0%, {PRIMARY} 100%);
-                    -webkit-background-clip: text;
-                    -webkit-text-fill-color: transparent;
-                ">🏏 CPIS</p>
-                <p style="
-                    font-size: 10px;
-                    color: {TEXT_MUTED};
-                    margin: 4px 0 0 0;
-                    letter-spacing: 0.12em;
-                    text-transform: uppercase;
-                    font-weight: 600;
-                ">Cricket Intelligence Platform</p>
-            </div>
-            """
-        ),
-        unsafe_allow_html=True,
-    )
+    sidebar_masthead("Home")
 
     st.markdown(
         f"<p style='font-size:11px; color:{TEXT_MUTED}; "
         f"text-transform:uppercase; letter-spacing:0.1em; font-weight:700; "
-        f"margin:0 0 10px 0;'>Dashboard Filters</p>",
+        f"margin:0 0 10px 0;'>Scope</p>",
         unsafe_allow_html=True,
     )
 
     raw_seasons = matches_raw["season"].dropna().unique()
     season_list = sorted([int(s) for s in raw_seasons])
-    season_range_label = (
-        f"{season_list[0]} – {season_list[-1]}" if season_list else "N/A"
-    )
-    selected_season = st.selectbox(
-        "Season",
-        ["All"] + season_list,
-        key="home_season",
-    )
+    season_range_label = f"{season_list[0]}–{season_list[-1]}" if season_list else "N/A"
+    selected_season = st.selectbox("Season", ["All"] + season_list, key="home_season")
 
-    team_list = sorted(
-        set(matches_raw["team1"].dropna()).union(matches_raw["team2"].dropna())
-    )
-    selected_team = st.selectbox(
-        "Team",
-        ["All Teams"] + team_list,
-        key="home_team",
-    )
+    team_list = sorted(set(matches_raw["team1"].dropna()).union(matches_raw["team2"].dropna()))
+    selected_team = st.selectbox("Team", ["All Teams"] + team_list, key="home_team")
 
     st.divider()
 
-    # Sidebar summary metrics (raw counts, unfiltered)
     raw_metrics = dashboard_metrics(matches_raw, deliveries_raw)
     st.markdown(
         f"<p style='font-size:11px; color:{TEXT_MUTED}; "
         f"text-transform:uppercase; letter-spacing:0.1em; font-weight:700; "
-        f"margin:0 0 12px 0;'>Dataset Metrics</p>",
+        f"margin:0 0 12px 0;'>Dataset</p>",
         unsafe_allow_html=True,
     )
     st.metric("Seasons", season_range_label)
-    st.metric("Matches", format_number(raw_metrics['matches']))
-    st.metric("Players", format_number(raw_metrics['players']))
+    st.metric("Matches", format_number(raw_metrics["matches"]))
+    st.metric("Players", format_number(raw_metrics["players"]))
 
 # ──────────────────────────────────────────────────────────────
 # Apply Filters
@@ -152,296 +97,113 @@ deliveries = deliveries_raw.copy()
 if selected_season != "All":
     target_season = int(selected_season)
     matches = matches[matches["season"] == target_season]
-    season_ids = matches["match_id"]
-    deliveries = deliveries[deliveries["match_id"].isin(season_ids)]
+    deliveries = deliveries[deliveries["match_id"].isin(matches["match_id"])]
 
 if selected_team != "All Teams":
-    matches = matches[
-        (matches["team1"] == selected_team)
-        | (matches["team2"] == selected_team)
-    ]
+    matches = matches[(matches["team1"] == selected_team) | (matches["team2"] == selected_team)]
     deliveries = deliveries[deliveries["batting_team"] == selected_team]
-
-# ──────────────────────────────────────────────────────────────
-# Compute Metrics
-# ──────────────────────────────────────────────────────────────
 
 metrics = dashboard_metrics(matches, deliveries)
 records = league_records(matches, deliveries)
 statistics = league_statistics(matches, deliveries)
+league_insights = generate_league_insights(matches, deliveries)
+
+filter_label = str(selected_season) if selected_season != "All" else season_range_label
 
 # ──────────────────────────────────────────────────────────────
-# Flagship Hero Header
+# Identity Hero — what CPIS is, not a KPI strip
 # ──────────────────────────────────────────────────────────────
-
-filter_label = (
-    str(selected_season)
-    if selected_season != "All"
-    else season_range_label
-)
 
 hero_banner(
-    title="Cricket Performance Intelligence System",
-    subtitle="IPL Commercial Analytics Platform · Ball-by-Ball Intelligence",
+    eyebrow="CPIS · Cricket Performance Intelligence System",
+    title="Ball-by-ball intelligence for every player, team, and match in IPL history.",
+    subtitle=(
+        "Every delivery from Cricsheet, parsed, cleaned, and modeled into a queryable "
+        "cricket intelligence layer — player profiles, phase-by-phase breakdowns, team "
+        "strength, venue behaviour, and evaluated prediction models. Not a stats dump."
+    ),
     tag=filter_label,
 )
 
 # ──────────────────────────────────────────────────────────────
-# Primary KPI Strip
+# Live Data Readout — one instrument, not five cards
 # ──────────────────────────────────────────────────────────────
 
-c1, c2, c3, c4, c5 = st.columns(5)
-
-with c1:
-    metric_card(
-        "Matches",
-        f"{metrics['matches']:,}",
-        icon="🏏",
-        subtitle="IPL Matches Played",
-    )
-with c2:
-    metric_card(
-        "Deliveries",
-        f"{metrics['deliveries']:,}",
-        icon="🎯",
-        subtitle="Balls Bowled",
-    )
-with c3:
-    metric_card(
-        "Players",
-        f"{metrics['players']:,}",
-        icon="👤",
-        subtitle="Unique Batters",
-    )
-with c4:
-    metric_card(
-        "Teams",
-        f"{metrics['teams']:,}",
-        icon="🏆",
-        subtitle="Franchises",
-    )
-with c5:
-    metric_card(
-        "Venues",
-        f"{metrics['venues']:,}",
-        icon="🏟️",
-        subtitle="Stadiums",
-    )
-
-st.markdown("<div style='height:32px;'></div>", unsafe_allow_html=True)
+stat_strip([
+    {"label": "Matches", "value": f"{metrics['matches']:,}"},
+    {"label": "Deliveries", "value": f"{metrics['deliveries']:,}"},
+    {"label": "Players", "value": f"{metrics['players']:,}"},
+    {"label": "Teams", "value": f"{metrics['teams']:,}"},
+    {"label": "Venues", "value": f"{metrics['venues']:,}"},
+    {"label": "Seasons", "value": season_range_label},
+])
 
 # ──────────────────────────────────────────────────────────────
-# Hero Visualization — Runs Per Season Area Chart
+# Intelligence Feed — real, data-derived statements (insights.py),
+# plus a teaser for the model-generated layer (Intelligence page).
 # ──────────────────────────────────────────────────────────────
 
-st.markdown(
-    textwrap.dedent(
-        """
-        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px;">
-            <h3 style="margin: 0; font-size: 18px; font-weight: 700; color: #FFFFFF;">📈 League Run Trend</h3>
-            <span style="font-size: 12px; color: #64748B; font-weight: 500;">Aggregated Scoring Volume</span>
-        </div>
-        """
-    ),
-    unsafe_allow_html=True,
-)
+section_header("Intelligence Feed", subtitle="Data-derived, not decorative", icon="◆")
 
-st.plotly_chart(
-    runs_trend_area_chart(matches, deliveries),
-    use_container_width=True,
-)
+_insight_icons = {
+    "Highest Scoring Season": "🔥",
+    "Highest Run-Rate Season": "⚡",
+    "Best Bowling Season": "🎯",
+    "Most Successful Team": "🏆",
+    "Most Active Venue": "🏟️",
+}
 
-# ──────────────────────────────────────────────────────────────
-# Insight Callout Card
-# ──────────────────────────────────────────────────────────────
-
-_season_text = (
-    f"The highest scoring season in this view was <b>{records['highest_scoring_season']}</b>. "
-    if records["highest_scoring_season"] is not None
-    else ""
-)
-_team_text = (
-    f"<b>{records['best_team']}</b> leads the win leaderboard in this view. "
-    if records["best_team"] is not None
-    else ""
-)
-_venue_text = (
-    f"<b>{records['most_used_venue']}</b> is the most frequently used venue in this view."
-    if records["most_used_venue"] is not None
-    else ""
-)
-_insight_body = (_season_text + _team_text + _venue_text) or (
-    "Not enough data under the current filters to generate insights."
-)
+if league_insights:
+    cols = st.columns(2)
+    for idx, item in enumerate(league_insights):
+        with cols[idx % 2]:
+            insight_card(
+                title=item["title"],
+                body=item["statement"],
+                icon=_insight_icons.get(item["title"], "◆"),
+                variant="info",
+            )
+else:
+    st.info("Not enough data under the current filters to generate insights.")
 
 insight_card(
-    title="League Intelligence Insights",
-    body=_insight_body,
-    icon="💡",
-    variant="info",
-)
-
-st.markdown("<div style='height:32px;'></div>", unsafe_allow_html=True)
-
-# ──────────────────────────────────────────────────────────────
-# Secondary Charts — Team Wins & Toss Decision
-# ──────────────────────────────────────────────────────────────
-
-st.markdown(
-    textwrap.dedent(
-        """
-        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px;">
-            <h3 style="margin: 0; font-size: 18px; font-weight: 700; color: #FFFFFF;">🏆 Team & Match Intelligence</h3>
-            <span style="font-size: 12px; color: #64748B; font-weight: 500;">Win Distribution & Toss Tactics</span>
-        </div>
-        """
+    title=f"{badge('Model-Generated', 'model')}&ensp;Predictions Available in the Intelligence Layer",
+    body=(
+        "Win-probability estimates and player form projections — trained on real match "
+        "history, evaluated with honestly-reported accuracy metrics, never a guess dressed "
+        "up as a fact. Open the Intelligence Layer module to explore rankings, predictions, "
+        "and natural-language queries over this same dataset."
     ),
-    unsafe_allow_html=True,
+    icon="🤖",
+    variant="success",
 )
 
-col_left, col_right = st.columns([3, 2])
-
-with col_left:
-    st.plotly_chart(
-        team_wins_chart(matches),
-        use_container_width=True,
-    )
-
-with col_right:
-    st.plotly_chart(
-        toss_decision_chart(matches),
-        use_container_width=True,
-    )
-
-st.markdown("<div style='height:32px;'></div>", unsafe_allow_html=True)
+spacer(32)
 
 # ──────────────────────────────────────────────────────────────
-# Toss → Win Correlation
+# League Trend
 # ──────────────────────────────────────────────────────────────
 
-st.markdown(
-    textwrap.dedent(
-        """
-        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px;">
-            <h3 style="margin: 0; font-size: 18px; font-weight: 700; color: #FFFFFF;">🎲 Toss Impact Analysis</h3>
-            <span style="font-size: 12px; color: #64748B; font-weight: 500;">Conversion Rate (% Toss Winners winning Match)</span>
-        </div>
-        """
-    ),
-    unsafe_allow_html=True,
-)
+section_header("League Run Trend", subtitle="Aggregated scoring volume by season", icon="📈")
+st.plotly_chart(runs_trend_area_chart(matches, deliveries), use_container_width=True)
 
-st.plotly_chart(
-    toss_win_correlation_chart(matches),
-    use_container_width=True,
-)
-
-st.markdown("<div style='height:32px;'></div>", unsafe_allow_html=True)
+spacer(32)
 
 # ──────────────────────────────────────────────────────────────
-# League Statistics Strip
+# Platform Modules — what's explorable, described by capability
 # ──────────────────────────────────────────────────────────────
 
-st.markdown(
-    textwrap.dedent(
-        """
-        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px;">
-            <h3 style="margin: 0; font-size: 18px; font-weight: 700; color: #FFFFFF;">📊 Scoring Benchmarks</h3>
-            <span style="font-size: 12px; color: #64748B; font-weight: 500;">Innings & Match Summaries</span>
-        </div>
-        """
-    ),
-    unsafe_allow_html=True,
-)
-
-s1, s2, s3, s4, s5 = st.columns(5)
-
-with s1:
-    metric_card(
-        "1st Innings Avg",
-        format_number(statistics["first_innings_avg"], 2),
-        icon="🏏",
-        subtitle="Average Team Score",
-    )
-with s2:
-    metric_card(
-        "2nd Innings Avg",
-        format_number(statistics["second_innings_avg"], 2),
-        icon="🎯",
-        subtitle="Average Chase Score",
-    )
-with s3:
-    metric_card(
-        "Runs / Match",
-        format_number(statistics["average_runs_per_match"], 2),
-        icon="🔥",
-        subtitle="Combined Avg",
-    )
-with s4:
-    metric_card(
-        "Wickets / Match",
-        format_number(statistics["average_wickets_per_match"], 2),
-        icon="🎳",
-        subtitle="Avg Wickets Fallen",
-    )
-with s5:
-    metric_card(
-        "Run Rate",
-        format_number(statistics["average_run_rate"], 2),
-        icon="⚡",
-        subtitle="League Avg Run Rate",
-    )
-
-st.markdown("<div style='height:32px;'></div>", unsafe_allow_html=True)
-
-# ──────────────────────────────────────────────────────────────
-# Matches Per Season Chart
-# ──────────────────────────────────────────────────────────────
-
-st.markdown(
-    textwrap.dedent(
-        """
-        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px;">
-            <h3 style="margin: 0; font-size: 18px; font-weight: 700; color: #FFFFFF;">📅 Season Distribution</h3>
-            <span style="font-size: 12px; color: #64748B; font-weight: 500;">Total Matches Played Per Edition</span>
-        </div>
-        """
-    ),
-    unsafe_allow_html=True,
-)
-
-st.plotly_chart(
-    matches_per_season_chart(matches),
-    use_container_width=True,
-)
-
-st.markdown("<div style='height:32px;'></div>", unsafe_allow_html=True)
-
-# ──────────────────────────────────────────────────────────────
-# Navigation Grid — Quick Access Modules
-# ──────────────────────────────────────────────────────────────
-
-st.markdown(
-    textwrap.dedent(
-        """
-        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px;">
-            <h3 style="margin: 0; font-size: 18px; font-weight: 700; color: #FFFFFF;">🔍 Platform Analytics Modules</h3>
-            <span style="font-size: 12px; color: #64748B; font-weight: 500;">Direct Module Navigation</span>
-        </div>
-        """
-    ),
-    unsafe_allow_html=True,
-)
+section_header("Explore the Platform", subtitle="Nine modules, one dataset", icon="🧭")
 
 _nav_items = [
-    ("👤", "Player Analytics", "In-depth player profiles, career stats & match logs"),
-    ("🏏", "Batting Analytics", "Strike rates, boundary %, phase breakdown"),
-    ("🎯", "Bowling Analytics", "Economy, dot ball %, wicket-taking patterns"),
-    ("🏆", "Team Analytics", "Win rates, toss impact, head-to-head"),
-    ("🏟️", "Venue Analytics", "Par scores, pitch behaviour, scoring patterns"),
-    ("📅", "Match Analytics", "Ball-by-ball worm, Manhattan, scorecards"),
-    ("⚖️", "Comparison", "Head-to-head player & team comparisons"),
-    ("🤖", "AI Insights", "Automated scouting reports & recommendations"),
+    ("👤", "Player Intelligence", "Career profile, phase splits, venue & opposition breakdown, percentile strengths/weaknesses"),
+    ("🏏", "Batting Analytics", "Strike rate, boundary %, dot-ball control, phase-by-phase scoring intelligence"),
+    ("🎯", "Bowling Analytics", "Economy, strike rate, phase heatmaps, wicket-taking patterns"),
+    ("🏆", "Team Intelligence", "Batting/bowling strength profile, phase & chase performance, season trajectory"),
+    ("🏟️", "Venue Analytics", "Par scores, pitch behaviour, phase economy by ground"),
+    ("📅", "Match Explorer", "Scorecards, worm & Manhattan charts, partnerships, fall of wickets"),
+    ("⚖️", "Comparison", "Visual head-to-head — player vs player, team vs team"),
+    ("🤖", "Intelligence Layer", "Rankings, win-probability model, form projections, natural-language query"),
 ]
 
 cols = st.columns(4)
@@ -449,31 +211,52 @@ for idx, (icon, title, desc) in enumerate(_nav_items):
     with cols[idx % 4]:
         nav_card(icon, title, desc)
 
+spacer(32)
+
+# ──────────────────────────────────────────────────────────────
+# Team & Match Intelligence
+# ──────────────────────────────────────────────────────────────
+
+section_header("Team & Match Intelligence", subtitle="Win distribution & toss tactics", icon="🏆")
+
+col_left, col_right = st.columns([3, 2])
+with col_left:
+    st.plotly_chart(team_wins_chart(matches), use_container_width=True)
+with col_right:
+    st.plotly_chart(toss_decision_chart(matches), use_container_width=True)
+
+spacer(32)
+
+section_header("Toss Impact", subtitle="Conversion rate — % of toss winners who won the match", icon="🎲")
+st.plotly_chart(toss_win_correlation_chart(matches), use_container_width=True)
+
+spacer(32)
+
+# ──────────────────────────────────────────────────────────────
+# Scoring Benchmarks
+# ──────────────────────────────────────────────────────────────
+
+section_header("Scoring Benchmarks", subtitle="Innings & match summaries", icon="📊")
+
+s1, s2, s3, s4, s5 = st.columns(5)
+with s1:
+    metric_card("1st Innings Avg", format_number(statistics["first_innings_avg"], 2), icon="🏏", subtitle="Average team score")
+with s2:
+    metric_card("2nd Innings Avg", format_number(statistics["second_innings_avg"], 2), icon="🎯", subtitle="Average chase score")
+with s3:
+    metric_card("Runs / Match", format_number(statistics["average_runs_per_match"], 2), icon="🔥", subtitle="Combined average")
+with s4:
+    metric_card("Wickets / Match", format_number(statistics["average_wickets_per_match"], 2), icon="🎳", subtitle="Avg wickets fallen")
+with s5:
+    metric_card("Run Rate", format_number(statistics["average_run_rate"], 2), icon="⚡", subtitle="League avg run rate")
+
+spacer(32)
+
+section_header("Season Distribution", subtitle="Total matches played per edition", icon="📅")
+st.plotly_chart(matches_per_season_chart(matches), use_container_width=True)
+
 # ──────────────────────────────────────────────────────────────
 # Footer
 # ──────────────────────────────────────────────────────────────
 
-st.markdown(
-    f"<div style='height:1px; background:{BORDER}; margin: 32px 0 20px 0;'></div>",
-    unsafe_allow_html=True,
-)
-
-st.markdown(
-    textwrap.dedent(
-        f"""
-        <p style="
-            text-align: center;
-            font-size: 12px;
-            color: {TEXT_MUTED};
-            letter-spacing: 0.04em;
-            font-weight: 500;
-        ">
-            CPIS &nbsp;·&nbsp; Cricket Performance Intelligence System &nbsp;·&nbsp;
-            IPL 2008 – 2026 &nbsp;·&nbsp; Powered by Cricsheet Engine
-        </p>
-        """
-    ),
-    unsafe_allow_html=True,
-)
-
-
+page_footer("CPIS · Cricket Performance Intelligence System · IPL 2008–2026 · Powered by Cricsheet")

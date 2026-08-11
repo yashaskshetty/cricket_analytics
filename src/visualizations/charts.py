@@ -110,9 +110,9 @@ def runs_trend_area_chart(
             mode="lines+markers",
             name="Total Runs",
             line=dict(color=PRIMARY, width=3, shape="spline"),
-            marker=dict(size=7, color=PRIMARY, symbol="circle", line=dict(color="#070B14", width=2)),
+            marker=dict(size=7, color=PRIMARY, symbol="circle", line=dict(color=SURFACE, width=2)),
             fill="tozeroy",
-            fillcolor="rgba(0, 242, 254, 0.12)",
+            fillcolor="rgba(227, 166, 47, 0.14)",
             hovertemplate=(
                 "<b>Season %{x}</b><br>"
                 "Total Runs: <b>%{y:,}</b><extra></extra>"
@@ -150,7 +150,7 @@ def team_wins_chart(matches: pd.DataFrame) -> go.Figure:
 
     n = len(wins)
     colors = [
-        f"rgba(0, 242, 254, {0.3 + 0.7 * (i / max(n - 1, 1)):.2f})"
+        f"rgba(227, 166, 47, {0.3 + 0.7 * (i / max(n - 1, 1)):.2f})"
         for i in range(n)
     ]
 

@@ -344,6 +344,40 @@ def comparison_row(
     render_html(html)
 
 
+def stat_strip(items: list[dict]) -> None:
+    """Render a single continuous data-readout strip (value/label pairs
+    separated by hairline dividers) instead of N separate bordered
+    metric cards -- used where several numbers belong to one glance
+    (e.g. the dataset footprint under the home hero), so they read as
+    one instrument rather than a KPI-card grid.
+
+    Each item: {"label": str, "value": str}.
+    """
+    cells = []
+    for i, item in enumerate(items):
+        border = f"border-left: 1px solid {BORDER};" if i > 0 else ""
+        cells.append(
+            f"""
+            <div style="flex:1; min-width:110px; padding: 4px 22px; {border}">
+                <p style="margin:0; font-family:{FONT_MONO}; font-size:22px; font-weight:700;
+                   color:{TEXT_PRIMARY}; letter-spacing:-0.01em; line-height:1.1;">{item['value']}</p>
+                <p style="margin:6px 0 0; font-size:10.5px; color:{TEXT_MUTED}; font-weight:600;
+                   text-transform:uppercase; letter-spacing:0.08em;">{item['label']}</p>
+            </div>
+            """
+        )
+    html = f"""
+<div style="
+    display:flex; flex-wrap:wrap; align-items:stretch;
+    background:{CARD}; border:1px solid {BORDER}; border-radius:{CARD_RADIUS};
+    padding: 14px 4px; margin-bottom: 22px; font-family:{FONT_FAMILY};
+">
+    {''.join(cells)}
+</div>
+"""
+    render_html(html)
+
+
 def sparkline_svg(values: list[float], color: str = PRIMARY, width: int = 90, height: int = 26) -> str:
     """Return an inline SVG polyline sparkline (no chart-library overhead,
     used for compact recent-form indicators inside cards/tables)."""
