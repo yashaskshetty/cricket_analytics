@@ -44,14 +44,70 @@ TEAM_NAME_REPLACEMENTS = {
     "Royal Challengers Bangalore": "Royal Challengers Bengaluru",
 }
 
+
+# Same physical ground, different raw spelling/formatting -- Cricsheet's
+# venue strings switched conventions around the 2021 season (adding an
+# explicit city suffix to most grounds), and a few venues also picked up
+# inconsistent period/spacing punctuation over the years. Verified against
+# the actual processed data: every pair below has non-overlapping (or, for
+# Brabourne, near-fully-overlapping) season ranges under each spelling,
+# not two different grounds coincidentally sharing a name. Canonical target
+# is the fullest current (city-suffixed) form so future seasons -- which
+# already use that format -- need no further additions here.
+#
+# Two entries are genuine name changes rather than spelling drift, kept
+# separate below with their own rationale:
+#   Feroz Shah Kotla -> Arun Jaitley Stadium (renamed 2019, Delhi)
+#   Punjab Cricket Association Stadium, Mohali -> ...IS Bindra Stadium
+#     (renamed 2016 after former PCA president Inderjit Singh Bindra)
+#   Subrata Roy Sahara Stadium -> Maharashtra Cricket Association Stadium
+#     (sponsor name used ~2012-2013, reverted afterward; same Pune ground)
+#   Sardar Patel Stadium, Motera -> Narendra Modi Stadium, Ahmedabad
+#     (demolished and rebuilt on the same site, reopened under this name
+#     in 2020; grouped here as one venue since it's the same location
+#     hosting the same home fixtures, not a coincidentally-shared name)
 VENUE_NAME_REPLACEMENTS = {
-    "M Chinnaswamy Stadium": "M. Chinnaswamy Stadium",
+    "Feroz Shah Kotla": "Arun Jaitley Stadium, Delhi",
+    "Arun Jaitley Stadium": "Arun Jaitley Stadium, Delhi",
+    "M Chinnaswamy Stadium": "M Chinnaswamy Stadium, Bengaluru",
+    "M.Chinnaswamy Stadium": "M Chinnaswamy Stadium, Bengaluru",
+    "MA Chidambaram Stadium": "MA Chidambaram Stadium, Chepauk, Chennai",
+    "MA Chidambaram Stadium, Chepauk": "MA Chidambaram Stadium, Chepauk, Chennai",
+    "Brabourne Stadium": "Brabourne Stadium, Mumbai",
+    "Dr DY Patil Sports Academy": "Dr DY Patil Sports Academy, Mumbai",
+    "Dr. Y.S. Rajasekhara Reddy ACA-VDCA Cricket Stadium": (
+        "Dr. Y.S. Rajasekhara Reddy ACA-VDCA Cricket Stadium, Visakhapatnam"
+    ),
+    "Eden Gardens": "Eden Gardens, Kolkata",
+    "Himachal Pradesh Cricket Association Stadium": (
+        "Himachal Pradesh Cricket Association Stadium, Dharamsala"
+    ),
+    "Maharaja Yadavindra Singh International Cricket Stadium, New Chandigarh": (
+        "Maharaja Yadavindra Singh International Cricket Stadium, Mullanpur"
+    ),
+    "Subrata Roy Sahara Stadium": "Maharashtra Cricket Association Stadium, Pune",
+    "Maharashtra Cricket Association Stadium": "Maharashtra Cricket Association Stadium, Pune",
+    "Sardar Patel Stadium, Motera": "Narendra Modi Stadium, Ahmedabad",
+    "Punjab Cricket Association Stadium, Mohali": (
+        "Punjab Cricket Association IS Bindra Stadium, Mohali, Chandigarh"
+    ),
+    "Punjab Cricket Association IS Bindra Stadium": (
+        "Punjab Cricket Association IS Bindra Stadium, Mohali, Chandigarh"
+    ),
     "Punjab Cricket Association IS Bindra Stadium, Mohali": (
-        "Punjab Cricket Association IS Bindra Stadium"
+        "Punjab Cricket Association IS Bindra Stadium, Mohali, Chandigarh"
+    ),
+    "Rajiv Gandhi International Stadium": (
+        "Rajiv Gandhi International Stadium, Uppal, Hyderabad"
     ),
     "Rajiv Gandhi International Stadium, Uppal": (
-        "Rajiv Gandhi International Stadium"
+        "Rajiv Gandhi International Stadium, Uppal, Hyderabad"
     ),
+    "Sawai Mansingh Stadium": "Sawai Mansingh Stadium, Jaipur",
+    "Shaheed Veer Narayan Singh International Stadium": (
+        "Shaheed Veer Narayan Singh International Stadium, Raipur"
+    ),
+    "Wankhede Stadium": "Wankhede Stadium, Mumbai",
 }
 
 CITY_NAME_REPLACEMENTS = {

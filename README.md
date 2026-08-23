@@ -11,7 +11,7 @@ and standardizes them (franchise renames, venue name normalization, phase classi
 serves the result through a multi-page Streamlit dashboard covering players, batting, bowling,
 teams, venues, matches, head-to-head comparison, and deterministic league insights.
 
-The current dataset: **1,243 matches**, **295,732 deliveries**, **15 teams**, **58 venues**,
+The current dataset: **1,243 matches**, **295,732 deliveries**, **15 teams**, **37 venues**,
 seasons **2008–2026**.
 
 ## Features
@@ -199,17 +199,35 @@ The Intelligence Layer page (`dashboard/pages/intelligence.py`) draws on two gen
 kinds of output, and never blurs them:
 
 - **Deterministic, rules-based** (`src/intelligence/{insights,rankings,query_router,
-  bowler_styles}.py`): rankings, league insights, and the natural-language query router (Ask
-  CPIS). No model, no randomness — every number traces back to a real aggregation in
+  bowler_styles,player_aliases}.py`): rankings, league insights, and the natural-language query
+  router (Ask CPIS). No model, no randomness — every number traces back to a real aggregation in
   `src/analytics/*.py`. The router recognizes head-to-head matchups, bowler-type breakdowns,
-  venue/season/phase-scoped superlatives, chase/defend team strength, and conversational
-  follow-ups ("what about strike rate?" resolves against whichever player/team was last
-  discussed), calling a real function for each; unrecognized questions say so honestly rather
-  than guessing. Bowler-type analysis (`bowler_styles.py`) uses a small curated reference table
+  venue/season/phase-scoped superlatives (including centuries, fifties, sixes, fours, highest
+  individual score, and single-innings bowling figures), chase/defend team strength, and
+  conversational follow-ups ("what about strike rate?" resolves against whichever player/team was
+  last discussed), calling a real function for each; unrecognized or genuinely ambiguous questions
+  say so honestly rather than guessing. Players resolve from bare surnames too ("Kohli", "Dhoni") —
+  if a surname is shared by several players, it resolves to whichever has overwhelmingly more
+  career activity in this dataset (a real, computed margin, not a coin-flip guess) and otherwise
+  declines rather than picking one; a small blocklist stops common English words that happen to
+  collide with a surname ("more", "head", "root", ...) from being misread as a player. Teams
+  resolve from common abbreviations and pre-rename names too (`TEAM_ALIASES` in
+  `query_router.py`: "CSK", "MI", "RCB", "Delhi Daredevils", ...). Bowler-type analysis
+  (`bowler_styles.py`) uses a small curated reference table
   for bowling arm/type — Cricsheet's ball-by-ball data has no such metadata at all — with
-  coverage always reported so partial categorization is never presented as complete. There is no
-  LLM call anywhere in this path today — see `CPIS_LLM_PROVIDER` in `query_router.py` for the
-  (currently inert) architecture seam for a future one.
+  coverage always reported so partial categorization is never presented as complete. Player-name
+  resolution (`player_aliases.py`) uses a similarly curated reference table (~150 players, drawn
+  from this dataset's real top run-scorers and wicket-takers) mapping well-known players' full
+  names ("Virat Kohli") to Cricsheet's scorecard-abbreviated form ("V Kohli"), since
+  the raw data carries no full names at all (checked directly against `info.registry.people` in
+  the raw match JSON); every alias target is re-verified against the current player pool at
+  lookup time, so an alias can never resolve to a player who isn't actually there. This
+  deterministic path is the fallback: when `CPIS_LLM_PROVIDER` is set (e.g. `CPIS_LLM_PROVIDER=anthropic`,
+  with `pip install anthropic` and `ANTHROPIC_API_KEY` set — see `query_router.py`), Ask CPIS
+  instead routes through Claude with tool-calling against the same real analytics functions, so it
+  can handle free-form phrasing beyond the fixed pattern set while still being unable to cite a
+  number it didn't get from a tool result. If the LLM call fails for any reason, the page falls
+  back to this pattern router automatically.
 - **Model-generated** (`src/intelligence/prediction.py`): a from-scratch (no scikit-learn)
   recency-weighted form projection, a logistic-regression match win-probability model, and an
   unsupervised nearest-neighbor batter-similarity model. The two supervised models are trained
@@ -240,7 +258,10 @@ data/interim/{matches,deliveries}.csv
         │      impossible over/ball/innings numbers)
         │    - standardizes franchise names (e.g. Delhi Daredevils -> Delhi Capitals;
         │      genuinely different franchises like Gujarat Lions / Gujarat Titans are
-        │      never merged) and venue/city names
+        │      never merged) and venue/city names (e.g. "Eden Gardens" / "Eden Gardens,
+        │      Kolkata" and three raw spellings of M Chinnaswamy Stadium all collapse to
+        │      one canonical string per ground -- see VENUE_NAME_REPLACEMENTS -- so a
+        │      ground's matches are never silently split across rows by spelling alone)
         │    - derives is_four/is_six/is_boundary/is_dot_ball/is_legal_delivery, phase,
         │      chasing/defending team, win margins, season_year
         ▼
@@ -258,10 +279,10 @@ pip install -r requirements-dev.txt
 pytest
 ```
 
-101 tests across `tests/`, organized by module (`test_player_analytics.py`,
+186 tests across `tests/`, organized by module (`test_player_analytics.py`,
 `test_team_analytics.py`, `test_venue_analytics.py`, `test_match_analytics.py`,
 `test_data_cleaning.py`, `test_parsers.py`, `test_metrics.py`, `test_rankings_insights.py`,
-`test_validator.py`). Every test asserts a specific, hand-computed expected value against a
+`test_validator.py`, `test_prediction.py`, `test_query_router.py`). Every test asserts a specific, hand-computed expected value against a
 small synthetic fixture (`tests/conftest.py`) — none of them just check "does it run without
 crashing." Coverage includes division-by-zero/undefined-ratio handling, empty datasets, missing
 columns, invalid records, and two real regression tests for bugs found and fixed during the
@@ -277,9 +298,6 @@ silently left literal "None" text blocks on two pages until AppTest caught it).
 
 - Wire `src/intelligence/scouting.py` and `recommendation.py` up to real percentile-based /
   phase-split analysis (interfaces and docstrings already describe the intended design).
-- A genuine RAG/LLM layer over `src/intelligence/rankings.py`'s structured (list-of-dict)
-  output, for natural-language querying — the architecture is seamed for this but it isn't
-  built.
 - Partnership breakdowns and fall-of-wicket timelines on the Match Explorer page (currently:
   worm chart, Manhattan chart, top performers, over-by-over table).
 - Migrate `data/processed/` from CSV to DuckDB if dataset size or query complexity grows enough

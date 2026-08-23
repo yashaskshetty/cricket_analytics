@@ -49,6 +49,48 @@ class TestStandardizeDelimitedNames:
         assert "Gujarat Titans" not in dc.TEAM_NAME_REPLACEMENTS
 
 
+class TestVenueNameReplacements:
+    """Regression tests for VENUE_NAME_REPLACEMENTS: the same physical
+    ground appears under several raw spellings in Cricsheet's data (city
+    suffixes added inconsistently across seasons, punctuation drift, and
+    a few genuine venue renames), which used to silently split one venue's
+    matches across multiple rows in every venue-grouped aggregation.
+    """
+
+    def test_city_suffix_variants_collapse_to_the_fuller_canonical_form(self):
+        series = pd.Series(["Eden Gardens", "Eden Gardens, Kolkata", "Wankhede Stadium"])
+        result = series.replace(dc.VENUE_NAME_REPLACEMENTS)
+        assert list(result) == ["Eden Gardens, Kolkata", "Eden Gardens, Kolkata", "Wankhede Stadium, Mumbai"]
+
+    def test_three_way_spelling_variants_collapse_to_one_canonical_form(self):
+        """M Chinnaswamy Stadium has three raw spellings on record (bare,
+        a punctuation variant, and the modern city-suffixed form) -- all
+        three must resolve to the same canonical string."""
+        series = pd.Series([
+            "M Chinnaswamy Stadium", "M.Chinnaswamy Stadium", "M Chinnaswamy Stadium, Bengaluru",
+        ])
+        result = series.replace(dc.VENUE_NAME_REPLACEMENTS)
+        assert result.nunique() == 1
+        assert result.iloc[0] == "M Chinnaswamy Stadium, Bengaluru"
+
+    def test_genuine_venue_rename_still_merges_to_one_ground(self):
+        """Feroz Shah Kotla was renamed Arun Jaitley Stadium in 2019 -- a
+        real name change, not spelling drift, but still the same Delhi
+        ground and must still merge."""
+        series = pd.Series(["Feroz Shah Kotla", "Arun Jaitley Stadium, Delhi"])
+        result = series.replace(dc.VENUE_NAME_REPLACEMENTS)
+        assert result.nunique() == 1
+
+    def test_no_replacement_target_is_itself_a_stale_unmapped_spelling(self):
+        """Every replacement target must be a fixed point (mapping to
+        itself, i.e. not present as a source key) -- otherwise a variant
+        could resolve to *another* variant instead of the true canonical
+        name, silently leaving groups split."""
+        targets = set(dc.VENUE_NAME_REPLACEMENTS.values())
+        sources = set(dc.VENUE_NAME_REPLACEMENTS.keys())
+        assert targets.isdisjoint(sources)
+
+
 class TestValidateAndDeduplicateMatches:
     def test_missing_match_id_removed(self):
         matches = pd.DataFrame({"match_id": [1, None, 3], "venue": ["A", "B", "C"]})

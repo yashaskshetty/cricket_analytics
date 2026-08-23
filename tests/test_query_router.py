@@ -27,6 +27,44 @@ class TestEntityExtraction:
         assert qr._top_n("top 3 run scorers") == 3
         assert qr._top_n("top run scorers") == 5
 
+    def test_full_first_name_does_not_falsely_match_a_different_players_initial(self):
+        """Regression test: scorecard-abbreviated names ("T Kohli") must not
+        spuriously match inside a full first name that happens to end in
+        that initial ("virat kohli" contains "t kohli" as a substring
+        spanning the word boundary -- "vira[t kohli]" -- which used to
+        silently resolve queries about Virat Kohli to an unrelated "T
+        Kohli"). Word-boundary anchoring means neither name matches here,
+        which is the honest outcome since this player pool has no full
+        "Virat Kohli" entry.
+        """
+        found = qr._find_entities(
+            "compare virat kohli and rohit sharma", ["T Kohli", "V Kohli", "RG Sharma"]
+        )
+        assert found == []
+
+    def test_exact_abbreviated_name_still_matches_at_a_word_boundary(self):
+        found = qr._find_entities("how does t kohli perform", ["T Kohli", "V Kohli"])
+        assert found == ["T Kohli"]
+
+    def test_find_players_resolves_a_known_full_name_alias(self):
+        players = ["V Kohli", "RG Sharma", "T Kohli"]
+        found = qr._find_players("compare virat kohli and rohit sharma", players)
+        assert found == ["V Kohli", "RG Sharma"]
+
+    def test_find_players_ignores_alias_whose_target_is_not_in_the_current_pool(self):
+        # "V Kohli" is a real alias target, but if the (possibly
+        # season/team-scoped) player pool passed in doesn't contain it,
+        # the alias must not fabricate a match.
+        found = qr._find_players("how did virat kohli do", ["RG Sharma"])
+        assert found == []
+
+    def test_find_players_still_prefers_a_direct_exact_match_over_alias_lookup(self):
+        # "V Kohli" is both a real player and an alias source's target;
+        # a query naming it directly must resolve without needing the
+        # alias table at all.
+        found = qr._find_players("how does v kohli perform", ["V Kohli", "T Kohli"])
+        assert found == ["V Kohli"]
+
 
 class TestAnswerQueryRouting:
     def test_empty_query_is_honestly_unmatched(self, toy_deliveries, toy_matches):

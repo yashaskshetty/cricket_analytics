@@ -2,14 +2,15 @@
 ====================================================
 CPIS — Intelligence Layer
 ====================================================
-Two distinct kinds of output live on this page, and they are never
+Three distinct kinds of output live on this page, and they are never
 blurred together:
 
   1. Deterministic, rules-based intelligence (Rankings, league
-     insights, the query router) -- src/intelligence/{insights,
-     rankings,query_router}.py. No model, no randomness -- the same
-     inputs always produce the same output, and every number traces
-     back to a real aggregation in src/analytics/*.py.
+     insights, the query router's fallback path) --
+     src/intelligence/{insights,rankings,query_router}.py. No model,
+     no randomness -- the same inputs always produce the same output,
+     and every number traces back to a real aggregation in
+     src/analytics/*.py.
 
   2. Model-generated intelligence (Form Projection, Match Win
      Probability) -- src/intelligence/prediction.py. Small models
@@ -18,11 +19,13 @@ blurred together:
      confidence score, never hidden when the model's real accuracy is
      unremarkable.
 
-There is no LLM running behind this page. If CPIS_LLM_PROVIDER is ever
-set (see src/intelligence/query_router.py), the query router would
-attempt to use it -- until then, every answer here is either a direct
-computation or a small evaluated statistical model, always labeled
-which.
+  3. LLM-grounded answers (Ask CPIS, when CPIS_LLM_PROVIDER is set) --
+     src/intelligence/query_router.py's `_llm_answer()`. Claude
+     answers via tool-calling against the same real analytics
+     functions the deterministic router uses, so it can compose a
+     free-form sentence but can't cite a number it didn't get from a
+     tool. Without a provider configured, Ask CPIS runs the
+     deterministic pattern router instead.
 """
 
 from __future__ import annotations
@@ -357,6 +360,8 @@ def _followup_suggestions(result: dict) -> list[str]:
     if qtype in (
         "best_batsman", "best_bowler", "top_run_scorers", "best_batting_averages",
         "best_strike_rates", "best_bowling_economy", "top_wicket_takers",
+        "most_centuries", "most_fifties", "most_sixes", "most_fours",
+        "highest_individual_scores", "best_bowling_figures",
     ) and isinstance(data, list) and data:
         top_name = data[0].get("player")
         return [f"profile of {top_name}", f"players similar to {top_name}"] if top_name else []
@@ -460,14 +465,27 @@ def _render_structured_answer(result: dict) -> None:
 
 
 with tab_ask:
-    st.markdown(badge("Pattern Router · No LLM", "indigo"), unsafe_allow_html=True)
+    if qr._llm_configured():
+        st.markdown(badge("LLM-Grounded · Tool-Calling", "model"), unsafe_allow_html=True)
+    else:
+        st.markdown(badge("Pattern Router · No LLM", "indigo"), unsafe_allow_html=True)
     spacer(10)
     section_header("Ask CPIS", "Natural-language questions, answered by real analytics functions", "💬")
-    st.caption(
-        "Recognizes a fixed set of question shapes and calls a real analytics function for each — "
-        "it does not generate free-form text. Unrecognized questions say so honestly instead of "
-        "guessing, and it remembers what you just asked about for natural follow-ups."
-    )
+    if qr._llm_configured():
+        st.caption(
+            "Claude answers by calling tools that wrap this codebase's real analytics functions — "
+            "it can only cite numbers those functions returned, never a free-floating guess. "
+            "Handles genuinely free-form phrasing and remembers the conversation for follow-ups."
+        )
+    else:
+        st.caption(
+            "Recognizes a broad set of question shapes — full names, bare surnames (\"Kohli\"), team "
+            "abbreviations (\"CSK\", \"MI\"), and many phrasings of the same stat — and calls a real "
+            "analytics function for each; it does not generate free-form text. It never guesses a "
+            "genuinely ambiguous name (e.g. two players who share a surname): unrecognized or ambiguous "
+            "questions say so honestly, and it remembers what you just asked about for natural "
+            "follow-ups. Set CPIS_LLM_PROVIDER to enable free-form, LLM-grounded answers instead."
+        )
 
     if "ask_history" not in st.session_state:
         st.session_state.ask_history = []
@@ -526,7 +544,12 @@ with tab_ask:
         result = turn["result"]
         variant = "info" if result["matched"] else "warning"
         icon = "💬" if result["matched"] else "❓"
-        title = result["query_type"].replace("_", " ").title() if result["matched"] else "Not Understood"
+        if not result["matched"]:
+            title = "Not Understood"
+        elif result.get("source") == "llm":
+            title = "Claude · Tool-Grounded"
+        else:
+            title = result["query_type"].replace("_", " ").title()
         insight_card(f"“{turn['query']}” &nbsp;·&nbsp; {title}", result["answer"], icon=icon, variant=variant)
         if result["matched"]:
             _render_structured_answer(result)
@@ -541,12 +564,24 @@ with tab_ask:
         spacer(18)
 
 spacer()
-insight_card(
-    "Architecture Note",
-    "No LLM is called anywhere on this page today. If CPIS_LLM_PROVIDER is configured in the "
-    "environment, the query router is structured to attempt it first and fall back to this same "
-    "deterministic path — see src/intelligence/query_router.py.",
-    icon="⚙️", variant="info",
-)
+if qr._llm_configured():
+    insight_card(
+        "Architecture Note",
+        f"CPIS_LLM_PROVIDER is set, so Ask CPIS answers via Claude ({qr.LLM_MODEL}) with tool-calling "
+        "against this codebase's real analytics functions — every number it cites came from a tool "
+        "result, never free-floating generation. If the API call fails for any reason, this page "
+        "falls back to the deterministic pattern router automatically — see "
+        "src/intelligence/query_router.py.",
+        icon="⚙️", variant="info",
+    )
+else:
+    insight_card(
+        "Architecture Note",
+        "No LLM is called anywhere on this page today — CPIS_LLM_PROVIDER is unset. Set it (and "
+        "install the anthropic package) to have Ask CPIS answer via Claude with tool-calling against "
+        "this codebase's real analytics functions instead of the fixed pattern set — see "
+        "src/intelligence/query_router.py.",
+        icon="⚙️", variant="info",
+    )
 
 page_footer("CPIS &nbsp;·&nbsp; Intelligence Layer &nbsp;·&nbsp; Rankings, Predictions & Query Interface")
